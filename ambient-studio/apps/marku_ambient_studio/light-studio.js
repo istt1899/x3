@@ -38,7 +38,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
     const { settings } = ctx;
     let section = 0, frame = 0, report = null, saved = false, zone = null;
     let lastEdit = null, lastCabin = null, elapsed = 0, started = null;
-    let showStrobe = false, confirmation = 0, testPreview = null, previewFinished = false;
+    let showStrobe = false, showGuide = false, confirmation = 0, testPreview = null, previewFinished = false;
     const { headlights } = vehicle;
     const strobe = { mode: 0, flash: 1, rate: 1, burst: 2, order: 0, fog: false };
     const hardwareStatus = () => headlights ? headlights.status() :
@@ -54,6 +54,11 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
         timing(true);
         if (!value && headlights) headlights.stop();
         showStrobe = value;
+        showGuide = false;
+    }
+    function toggleGuide() {
+        resetPreview();
+        showGuide = !showGuide;
     }
     function configure(key, value) {
         resetPreview();
@@ -78,7 +83,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
     function runBMW() {
         const status = hardwareStatus();
         if (status.busy) { headlights.stop(); return; }
-        if (!headlights || status.blocked || strobe.mode === 3) { confirmation = 0; return; }
+        if (!headlights || status.blocked || status.recovery || strobe.mode === 3) { confirmation = 0; return; }
         if (confirmation > Date.now()) {
             confirmation = 0;
             void headlights.start({
@@ -254,15 +259,40 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
             if (showStrobe) {
                 const rateNames = ['до 1 Гц', 'до 2 Гц', 'до 3 Гц', 'до 4 Гц'];
                 const screenOnly = strobe.mode === 3;
-                if (hardware.blocked) confirmation = 0;
-                const confirming = confirmation > Date.now() && !hardware.blocked && !screenOnly;
-                title('Стробоскоп', 641, 158);
-                const state = hardware.stopping ? 'Остановка…' : hardware.busy ? 'Цикл BMW' :
-                    screenOnly ? 'Экранный режим' : hardware.blocked ? 'Ожидание' :
-                        hardware.fault ? 'Проверьте режим' : 'Готово к запуску';
+                if (hardware.blocked || hardware.recovery) confirmation = 0;
+                const confirming = confirmation > Date.now() && !screenOnly;
+                title(showGuide ? 'Как включить фары' : 'Стробоскоп', 641, 158);
+                const state = hardware.restoring ? 'Возвращаю управление…' : hardware.stopping ? 'Остановка…' :
+                    hardware.checking ? 'Проверка блоков…' : hardware.busy ? 'Цикл BMW' : hardware.recovery ? 'Нужен возврат BMW' :
+                        hardware.blocked ? 'Ожидание' : screenOnly && !showGuide ? 'Экранный режим' :
+                            hardware.fault ? 'Проверьте причину' : 'Готово к запуску';
                 label(state, 1542, 158, 22, hardware.busy || confirming ? C.warm : C.dim, 'right');
-                if (hardware.note && hardware.blocked.startsWith('Повтор') && !screenOnly && !hardware.busy) {
-                    label(hardware.blocked, 1542, 408, 20, C.dim, 'right');
+                const recoveryAction = () => { void headlights.recover(); };
+                const canRecover = !!(headlights && hardware.recovery && !hardware.busy && !hardware.blocked);
+                if (showGuide) {
+                    label('1. Остановитесь на закрытой площадке и выберите P.', 641, 192, 25);
+                    label('2. Включите зажигание. Выключите штатный дальний свет.', 641, 224, 25);
+                    label('3. Нажмите «Проверить блоки», затем «Выбрать Вместе».', 641, 256, 25);
+                    label('4. Нажмите «Запустить фары» и подтвердите запуск.', 641, 288, 25);
+                    if (hardware.profile) label('Ответил · ' + hardware.profile, 641, 324, 23, C.accent);
+                    const reason = hardware.note || hardware.blocked || 'Проверка блоков читает ответы BMW без вспышек.';
+                    label(reason, 641, 358, 22, hardware.fault ? C.fault : C.dim);
+                    if (hardware.recovery && !hardware.restoring) label(hardware.recovery, 1542, 324, 22, C.fault, 'right');
+                    if (hardware.detail) label(hardware.detail, 641, 392, 22, C.dim);
+                    const nextStep = hardware.note && hardware.blocked || (hardware.returned ? 'Управление возвращено BMW' : '');
+                    if (nextStep) label(nextStep, 1542, 392, 20, C.dim, 'right');
+                    button(641, 424, 303, 53, hardware.recovery ? 'Вернуть управление BMW' : 'Проверить блоки', 'strobe-check',
+                        hardware.recovery ? recoveryAction : () => { void headlights.checkBMW(); }, {
+                            primary: true, enabled: hardware.recovery ? canRecover :
+                                !!(headlights && headlights.checkBMW && !hardware.busy && !hardware.blocked),
+                        });
+                    button(956, 424, 284, 53, 'Выбрать Вместе', 'strobe-default', () => {
+                        Object.assign(strobe, { mode: 0, flash: 1, rate: 1, fog: false });
+                        toggleGuide();
+                    }, { enabled: !hardware.busy && !hardware.recovery });
+                    button(1252, 424, 290, 53, hardware.busy ? 'Остановить' : 'К стробоскопу', 'strobe-guide',
+                        hardware.busy ? () => headlights.stop() : toggleGuide, { enabled: !hardware.restoring && !hardware.stopping });
+                    return;
                 }
                 modes.forEach(({ name }, i) => {
                     button(641 + i * 229, 176, 216, 49, name, 'strobe-mode' + i,
@@ -282,22 +312,35 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                         () => configure('order', (strobe.order + 1) % orderNames.length), { enabled: !hardware.busy });
                 }
                 const previewNote = testPreview ? 'Идёт экранный тест · замедлен в 4 раза' : previewFinished
-                    ? 'Экранный тест завершён' : strobe.mode === 2 ? 'На BMW обе фары вспыхивают сериями с паузами' :
-                        strobe.mode === 1 ? 'На BMW нужен блок с раздельным управлением фарами' : '';
-                if (previewNote) label(previewNote, 641, 375, 22, C.dim);
-                const carNote = confirming ? 'Только на закрытой площадке · P и 0 км/ч' :
-                    screenOnly ? 'Световое шоу доступно на экране' :
-                        (hardware.busy || hardware.blocked.startsWith('Повтор') ? hardware.note :
-                            hardware.blocked || hardware.note) || 'Автоостановка примерно через 8 секунд';
-                if (carNote) label(carNote, 641, 408, 22, confirming ? C.warm : hardware.fault ? C.fault : C.dim);
-                const carAction = hardware.stopping ? 'Останавливаю…' : hardware.busy ? 'Остановить фары' :
-                    confirming ? 'Подтвердить запуск' : 'Запустить фары';
-                button(641, 424, 469, 53, carAction, 'strobe-bmw', runBMW, {
-                    primary: true, enabled: !hardware.stopping && (hardware.busy || (!screenOnly && !hardware.blocked)),
-                    selected: confirming,
-                });
-                button(1122, 424, 420, 53, testPreview ? 'Остановить предпросмотр' : 'Предпросмотр',
+                    ? 'Экранный тест завершён' : strobe.mode === 2 ? 'Обе фары вспыхивают сериями с паузами' :
+                        strobe.mode === 1 ? 'На BMW нужны раздельные выходы фар' :
+                            'Для первого запуска выберите «Вместе» и «Дальний свет»';
+                const statusNote = hardware.restoring ? 'Завершаю сеанс фар BMW…' :
+                    hardware.recovery ? 'Возврат BMW не подтверждён · выполните возврат' :
+                        confirming ? 'Убедитесь, что площадка закрыта, селектор в P и скорость 0' :
+                        hardware.busy ? hardware.note :
+                            screenOnly ? 'Световое шоу доступно на экране' :
+                                (hardware.note || hardware.blocked) || 'На стоянке нажмите «Запустить фары» и подтвердите';
+                label(hardware.recovery && hardware.note ? hardware.note : previewNote, 641, 372, 22, C.dim);
+                label(statusNote, 641, 408, 22, confirming ? C.warm : hardware.fault || hardware.recovery ? C.fault : C.dim);
+                if (hardware.note && hardware.blocked && hardware.blocked.startsWith('Повтор') && !screenOnly && !hardware.busy) {
+                    label(hardware.blocked, 1542, 372, 20, C.dim, 'right');
+                }
+                const carAction = hardware.restoring ? 'Возврат управления…' : hardware.stopping ? 'Останавливаю…' :
+                    hardware.busy ? 'Остановить фары' : confirming ? 'Подтвердить запуск' : 'Запустить фары';
+                if (hardware.recovery && !hardware.busy) {
+                    button(641, 424, 373, 53, 'Вернуть управление BMW', 'strobe-recover', recoveryAction, {
+                        primary: true, enabled: canRecover,
+                    });
+                } else {
+                    button(641, 424, 373, 53, carAction, 'strobe-bmw', runBMW, {
+                        primary: true, enabled: !hardware.restoring && !hardware.stopping &&
+                            (hardware.busy || (!screenOnly && !hardware.blocked)), selected: confirming,
+                    });
+                }
+                button(1026, 424, 270, 53, testPreview ? 'Остановить предпросмотр' : 'Предпросмотр',
                     'strobe-play', playStrobe, { enabled: !hardware.busy });
+                button(1308, 424, 234, 53, 'Как включить', 'strobe-guide', toggleGuide, { enabled: !hardware.busy });
                 return;
             }
 
@@ -417,7 +460,8 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
             });
             label('Внешние фары', 48, 395, 24, C.text, 'left', true);
             const car = hardwareStatus();
-            label(car.blocked || 'Можно запустить на стоянке', 48, 434, 22, C.dim);
+            label(car.recovery ? 'Нужен возврат управления BMW' : car.blocked || (car.fault ? 'Откройте проверку блоков фар' : 'Условия стоянки подтверждены'),
+                48, 434, 22, car.recovery || car.fault ? C.fault : C.dim);
 
             title('Самопроверка', 641, 158);
             label('Проверка формата кадров и расчёта цвета', 641, 193, 22, C.dim);
@@ -433,6 +477,11 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
             }
             button(641, 424, 326, 53, report ? 'Проверить снова' : 'Запустить проверку', 'check', check, { primary: true });
             button(979, 424, 180, 53, 'К салону', 'back', () => setSection(1));
+            button(1171, 424, 371, 53, 'Проверка блоков фар', 'check-headlights', () => {
+                setSection(0);
+                openStrobe(true);
+                toggleGuide();
+            });
         }
     }
 

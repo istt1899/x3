@@ -139,7 +139,14 @@ class Diag extends EventEmitter {
      * talking to the same ECU at the same time.
      */
     async physical(target, sid, data, timeoutMs, accept, opts) {
+        // A guarded request can wait behind other SOME/IP calls. Only listen for
+        // its reply and count response time after the native call can be sent.
+        const guard = opts && opts.beforeSend;
+        let sent = !guard;
         let t, hardTimer, onFrame, finish, done = false;
+        const startHardTimer = () => {
+            if (opts && opts.hardTimeoutMs && !done) hardTimer = setTimeout(() => finish(null), opts.hardTimeoutMs);
+        };
         const got = new Promise((resolve) => {
             finish = (v) => {
                 if (done) return;
@@ -148,7 +155,7 @@ class Diag extends EventEmitter {
                 this.removeListener('frame', onFrame); resolve(v);
             };
             onFrame = (f) => {
-                if (f.ecu !== target) return;
+                if (!sent || f.ecu !== target) return;
                 if (f.uds[0] === 0x7F && f.uds[2] === 0x78) {      // response pending: never the reply itself
                     if (f.uds[1] !== sid) return;                       // another request's (another app's) 78
                     if (opts && opts.onPending) opts.onPending();        // (the caller counts them: a log can say it)
@@ -160,9 +167,13 @@ class Diag extends EventEmitter {
                 finish(f.uds);
             };
             this.on('frame', onFrame);
-            if (opts && opts.hardTimeoutMs) hardTimer = setTimeout(() => finish(null), opts.hardTimeoutMs);
+            if (sent) startHardTimer();
         });
-        try { this._check(await this.send(target, sid, data, opts)); } catch (e) { finish(null); throw e; }
+        const sendOpts = guard ? Object.assign({}, opts, { beforeSend: () => {
+            guard();
+            if (!sent) { sent = true; startHardTimer(); }
+        } }) : opts;
+        try { this._check(await this.send(target, sid, data, sendOpts)); } catch (e) { finish(null); throw e; }
         if (!done && !t) t = setTimeout(() => finish(null), timeoutMs || 4000); // from when the transport took it
         return got;
     }

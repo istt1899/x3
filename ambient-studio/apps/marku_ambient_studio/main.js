@@ -95,7 +95,8 @@ async function background(bg) {
     let scan = null;
     const scanLights = (opts) => {
         if (scan) return scan;
-        if (headlights.status().busy) return Promise.resolve(lights.lights);
+        const strobe = headlights.status();
+        if (strobe.busy || strobe.recovery) return Promise.resolve(lights.lights);
         scan = lights.find(opts).then(
             (value) => { scan = null; return value; },
             (error) => { scan = null; throw error; },
@@ -127,7 +128,7 @@ async function background(bg) {
     const others = new Others({ log }).start();
     const headlights = headlightTest({
         diag, log,
-        hold: (on) => lights.hold('headlight-test', on),
+        hold: (on) => lights.hold('headlight-test', on, true),
         available: () => {
             if (control._away) return 'BMW в режиме ожидания';
             if (others.comfort) return 'Диагностика занята другим приложением';

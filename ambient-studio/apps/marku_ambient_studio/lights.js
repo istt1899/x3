@@ -405,7 +405,7 @@ class Lights extends EventEmitter {
      * any) is done, or after HOLD_WAIT_MS. hold(key, false): the writing goes on (a moving scene's colours are
      * renewed, as their hold ran out meanwhile).
      */
-    hold(key, on) {
+    hold(key, on, requireIdle = false) {
         if (!on) {
             if (this._holds.delete(key) && !this._holds.size) { this.log.info('lights: writing again (' + key + ' done)'); this._kick(); }
             return Promise.resolve();
@@ -414,8 +414,11 @@ class Lights extends EventEmitter {
         this._holds.add(key);
         clearTimeout(this._timer); this._timer = null;
         if (!this._running) return Promise.resolve();
-        return new Promise((res) => {
-            const t = setTimeout(res, HOLD_WAIT_MS);
+        return new Promise((res, reject) => {
+            const t = setTimeout(() => {
+                if (requireIdle) reject(new Error('Подсветка салона ещё использует диагностику'));
+                else res();
+            }, HOLD_WAIT_MS);
             this._idle.push(() => { clearTimeout(t); res(); });
         });
     }

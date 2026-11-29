@@ -45,11 +45,13 @@ function open(vehicle) {
 
 function verifyPlayback() {
     const realNow = Date.now;
-    let now = 10000, starts = [], stops = 0;
+    let now = 10000, starts = [], stops = 0, checks = 0, recoveries = 0, state = {};
     const headlights = {
-        status: () => ({ busy: false, note: '', blocked: '' }),
+        status: () => Object.assign({ busy: false, note: '', blocked: '' }, state),
         start: (program) => { starts.push(program); },
         stop: () => { stops++; },
+        checkBMW: () => { checks++; },
+        recover: () => { recoveries++; },
     };
     Date.now = () => now;
     try {
@@ -93,6 +95,29 @@ function verifyPlayback() {
         ui.draw();
         assert.strictEqual(stops, 1);
         assert(ui.captions.includes('Стробоскоп'));
+        ui.press('section2');
+        ui.press('check-headlights');
+        assert(ui.captions.includes('Как включить фары'));
+        ui.press('strobe-check');
+        assert.strictEqual(checks, 1);
+        assert.strictEqual(starts.length, 1, 'Checking BMW never starts the lamps');
+        ui.press('strobe-default');
+        assert(ui.captions.includes('Дальний свет'));
+        ui.press('strobe-bmw');
+        ui.press('strobe-bmw');
+        assert.deepStrictEqual(starts[1], { mode: 0, flashMs: 80, every: 500, burst: 3, fog: false });
+
+        state = { fault: true, note: 'BMW не открыла сеанс управления фарами',
+            detail: 'STB-SESSION · NRC 22', recovery: 'STB-RETURN · Сеанс BMW · нет ответа' };
+        ui.draw();
+        assert.throws(() => ui.press('strobe-bmw'), /missing button/);
+        assert(ui.captions.includes(state.note));
+        ui.press('strobe-guide');
+        assert(ui.captions.includes(state.recovery));
+        ui.press('strobe-check');
+        assert.strictEqual(recoveries, 1);
+        assert.strictEqual(checks, 1);
+        assert.throws(() => ui.press('strobe-default'), /missing button/);
     } finally { Date.now = realNow; }
 }
 
@@ -112,8 +137,8 @@ async function verifyHardware() {
                 if (onWait) onWait(test, calls);
             },
             diag: { physical: async (address, sid, data, _ms, accept, options) => {
-                assert.strictEqual(address, 0x40);
-                assert.strictEqual(options.maxRetries, 0, 'No autonomous write retries after Stop');
+                assert([0x40, 0x43, 0x44].includes(address));
+                assert.strictEqual(options.maxRetries, 0, 'All retries pass through the stationary guard');
                 if (sid === 0x2F) {
                     assert(!accept([0x6F, data[0], data[1], data[2] ^ 3]),
                         'Ignore an acknowledgment for a different control subfunction');
@@ -122,7 +147,7 @@ async function verifyHardware() {
                 if (options.beforeSend) options.beforeSend();
                 calls.push([sid, ...data]);
                 times.push(now);
-                const forced = onRequest && onRequest(sid, data, test);
+                const forced = onRequest && onRequest(sid, data, test, address);
                 if (forced !== undefined) return forced;
                 if (sid === 0x22) {
                     if (['timed', 'dual'].includes(controller) && data[0] === 0xD5) return [0x62, ...data];
@@ -201,13 +226,61 @@ async function verifyHardware() {
     await fog.test.start({ mode: 0, fog: true });
     assert.deepStrictEqual(fog.calls.filter(acceptTimed).slice(0, 4).map((pulse) => pulse[4]), [5, 8, 5, 8]);
 
-    const refused = rig({ onRequest: (sid) => sid === 0x2E ? [0x7F, sid, 0x31] : undefined });
+    const refused = rig({ onRequest: (sid, data) => sid === 0x2E && data[5] > 0 ? [0x7F, sid, 0x31] : undefined });
     refused.parked();
     await refused.test.start(program);
     assert.strictEqual(refused.calls.filter(acceptTimed).length, 1);
     assert.deepStrictEqual(refused.calls.slice(-1)[0], [0x10, 1]);
     assert(refused.test.status().fault);
     assert.deepStrictEqual(refused.holds, [true, false]);
+
+    let cleanupRefused = true;
+    const mixed = rig({ controller: 'g05', onRequest: (sid, data) => {
+        if (!cleanupRefused || sid !== 0x2F) return undefined;
+        if (data[4] && data[3] === 8) return [0x7F, sid, 0x22];
+        if (!data[4] && data[3] === 7) return null;
+        return undefined;
+    } });
+    mixed.parked();
+    await mixed.test.start(program);
+    assert.strictEqual(mixed.test.status().detail, 'STB-FLASH · NRC 22');
+    assert.strictEqual(mixed.test.status().recovery, 'STB-RETURN · Возврат выхода · нет ответа');
+    assert.deepStrictEqual(mixed.calls.slice(-5), [
+        [0x2F, 0xE3, 0xB5, 3, 7, 0], [0x2F, 0xE3, 0xB5, 0, 7, 0],
+        [0x2F, 0xE3, 0xB5, 3, 8, 0], [0x2F, 0xE3, 0xB5, 0, 8, 0], [0x10, 1],
+    ], 'A missing off acknowledgment must not prevent either light or the session from being released');
+    mixed.advance(15000);
+    mixed.parked();
+    const beforeRecovery = mixed.calls.length;
+    await mixed.test.start(program);
+    assert.strictEqual(mixed.calls.length, beforeRecovery, 'Pause expiry cannot unlock unresolved restoration');
+    cleanupRefused = false;
+    await mixed.test.recover();
+    assert.deepStrictEqual(mixed.calls.slice(beforeRecovery), [[0x2F, 0xE3, 0xB5, 0, 7, 0], [0x10, 1]]);
+    assert.strictEqual(mixed.test.status().recovery, null);
+    assert(mixed.test.status().returned);
+    assert.deepStrictEqual(mixed.holds, [true, false]);
+
+    let busyCount = 0;
+    const busy = rig({ onRequest: (sid, data) => {
+        if (sid === 0x10 && data[0] === 3 && busyCount++ === 0)
+            throw new Error('transport refused: APP_REQUEST_TEMPORARILY_NOT_ACCEPTED');
+        return undefined;
+    } });
+    busy.parked();
+    await busy.test.start(program);
+    assert.strictEqual(busyCount, 2);
+    assert(busy.calls.some(acceptTimed));
+
+    const headModules = rig({ controller: 'none', onRequest: (sid, data, test, address) => {
+        if (address === 0x40) return undefined;
+        return data[1] === 0xDB ? [0x62, ...data, ...Array(75).fill(0)] : null;
+    } });
+    headModules.parked();
+    await headModules.test.checkBMW();
+    assert(headModules.calls.length > 3 && headModules.calls.every(([sid]) => sid === 0x22));
+    assert.strictEqual(headModules.test.status().profile, 'FLM02');
+    assert.strictEqual(headModules.test.status().detail, 'STB-MODULE');
 
     const queue = rig({ beforeSend: (sid, data, test) => {
         if (sid === 0x2E && data[5] > 0) test.clearGear();
@@ -256,9 +329,28 @@ async function verifyHardware() {
 }
 
 async function verifyQueuedTransport() {
-    const { Diag } = require(path.join(app, 'kit/diag'));
+    const { Diag, replyTo } = require(path.join(app, 'kit/diag'));
     const signals = require(path.join(app, 'kit/signals'));
     const log = { info() {}, warn() {} };
+    {
+        const diag = new Diag(signals, log);
+        const sid = 0x22, data = [0xD5, 0x42];
+        let release, entered;
+        const blockerEntered = new Promise((resolve) => { entered = resolve; });
+        const blocker = signals.call({ callMethod: () => new Promise((resolve) => { release = resolve; entered(); }) }, 'blocker');
+        await blockerEntered;
+        diag.p = { async callMethod() {
+            diag.emit('frame', { ecu: 0x40, uds: [0x62, ...data, 8] });
+            return 'NO_ERROR';
+        } };
+        const reply = diag.physical(0x40, sid, data, 20, replyTo(sid, data),
+            { beforeSend() {}, hardTimeoutMs: 20, maxRetries: 0 });
+        diag.emit('frame', { ecu: 0x40, uds: [0x62, ...data, 7] });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        release();
+        await blocker;
+        assert.deepStrictEqual(await reply, [0x62, ...data, 8], 'Only the reply from actual dispatch may satisfy the request');
+    }
     for (const cancel of [(run) => run.stop(), (run) => run.clearGear()]) {
         const sent = [];
         const diag = new Diag(signals, log);

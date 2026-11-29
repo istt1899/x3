@@ -94,7 +94,7 @@ async function verify(screen, output) {
     const log = { debug() {}, info() {}, warn() {}, error: (...parts) => errors.push(parts.join(' ')) };
     const hu = headUnit(stage, { dataDir, live: true, image() {}, log, sets: { layout: 'full' } });
     const { display, settings } = hu;
-    const sections = { headlights: 'frame0', strobe: 'strobe-play', cabin: 'preset1', check: 'check' };
+    const sections = { headlights: 'frame0', strobe: 'strobe-play', guide: 'strobe-guide', cabin: 'preset1', check: 'check' };
     const target = (key) => (display.pageTargets || []).find((r) => r.key === 'studio-' + key);
     const captureSection = async (section, name = section) => {
         await waitFor(() => display.app && target(sections[section]), section);
@@ -158,6 +158,18 @@ async function verify(screen, output) {
         pressTarget('strobe-toggle');
         await captureSection('strobe');
         assert(!target('strobe-bmw'), 'Physical test is unavailable without a diagnostic provider');
+        pressTarget('strobe-guide');
+        await waitFor(() => target('strobe-default'), 'guide by controller');
+        await captureSection('guide');
+        assert(!target('strobe-check'), 'Read-only BMW checks require a diagnostic provider');
+        touchTarget('strobe-default');
+        await waitFor(() => target('strobe-play'), 'recommended preset returns to strobe');
+        touchTarget('section2');
+        await waitFor(() => target('check-headlights'), 'direct guide entry in diagnostics');
+        touchTarget('check-headlights');
+        await waitFor(() => target('strobe-default'), 'guide by touch');
+        pressTarget('strobe-guide');
+        await waitFor(() => target('strobe-play'), 'return to strobe by controller');
         touchTarget('strobe-mode2');
         await waitFor(() => target('strobe-burst') && target('strobe-order'), 'burst controls');
         touchTarget('strobe-mode1');
@@ -221,13 +233,14 @@ async function verify(screen, output) {
         touchTarget('back');
         await waitFor(() => target('preset1'), 'return to Cabin');
         verifyGeometry(display, screen + ' Cabin after return');
-        assert.strictEqual(hu.stack.at(-1), 'MAIN', 'App must stay in the main screen');
+        assert.strictEqual(hu.stack[hu.stack.length - 1], 'MAIN', 'App must stay in the main screen');
         assert.deepStrictEqual(errors, []);
         console.log('Ambient Studio native ' + screen + ': bounds, touch, rotary focus, strobe, storyboard and tab navigation passed');
     } finally {
         await hu.ui.close('MAIN');
         if (display.gpu) display.gpu.close();
-        fs.rmSync(dataDir, { recursive: true, force: true });
+        for (const file of fs.readdirSync(dataDir)) fs.unlinkSync(path.join(dataDir, file));
+        fs.rmdirSync(dataDir);
     }
 }
 
