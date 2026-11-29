@@ -47,7 +47,7 @@
   },
   "store_catalogs": {
     "istt1899/x3": {
-      "sha256": "9e97f2d27fc86e49d432dc6bc455a8f29b0bd42110621c49a32f27eebebed2f0"
+      "sha256": "d301279dfa784d36111191426e97a90079cc234bc29e75447044ef7f44f066f3"
     },
     "istt1899/ridetube": {
       "sha256": "0a398ba82736ac674782a2781e75c5fe59b7dc060ea010786e72e90f3b93deb4"
@@ -318,6 +318,44 @@
       "lf_crlf_reproducible": true,
       "node8_startup_controls_and_reconnect": true,
       "node8_native_render": true
+    },
+    "mgu_runtime_tested": false
+  },
+  "strelka_mayak_0139_update": {
+    "date": "2026-11-29",
+    "package_release": "waze-strelka-0.13.9",
+    "previous_catalog_sha256": "9e97f2d27fc86e49d432dc6bc455a8f29b0bd42110621c49a32f27eebebed2f0",
+    "package_commit": "f8d7ae15d0ab240f3f0ff7552b61ce3a5ec122a8",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.9",
+      "marku-kaluga-cameras": "0.13.9",
+      "waze-on-cluster": "0.14.22",
+      "cluster-render": "0.8.17"
+    },
+    "artifacts": [
+      {
+        "name": "marku_kaluga_cameras@0.13.9.tgz",
+        "size": 918802,
+        "sha256": "693eef224d3dc1ef693e5b3ab3d211a85707ebd512420e9afbecf2dc2070614a"
+      },
+      {
+        "name": "marku-kaluga-cameras@0.13.9.tgz",
+        "size": 1847967,
+        "sha256": "bd505bfca6ac88a8df5db70b649d346d2d73347c6b4b71d2894eb4e71040fff5"
+      },
+      {
+        "name": "marku_kaluga_cameras@0.13.9.png",
+        "size": 3268,
+        "sha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
+      }
+    ],
+    "checks": {
+      "upstream_package_validators": true,
+      "lf_crlf_reproducible": true,
+      "node8_live_renderer_output_drift_and_recovery": true,
+      "node8_carplay_setup_actions_and_render": true,
+      "upstream_store_dependency_planner": true,
+      "upstream_artifact_sha256_and_requirements": true
     },
     "mgu_runtime_tested": false
   }
