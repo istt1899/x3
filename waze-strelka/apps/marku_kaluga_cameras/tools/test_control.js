@@ -997,8 +997,10 @@ test('zoom and turn card: the value on disk, "(after restart)" only for the sett
 
 test('the spacing between zoom and card changes greys both until it ends', async (render, patch) => {
     const c = control();
-    let changes = 0;
-    c.on('change', () => changes++);
+    let readyOnChange = false;
+    c.on('change', () => {
+        if (c.aa() && c.aa().changeAt && c.canZoom(-10) && c.canToggleCard()) readyOnChange = true;
+    });
     c.open();
     await until('connected', () => c.aa());
     patch.aa = { state: 'patched', dpi: 180, diskCard: 'shown', density: 180, card: 'shown', densities: [150, 400, 10], changeAt: Date.now() + 300 };
@@ -1007,8 +1009,7 @@ test('the spacing between zoom and card changes greys both until it ends', async
     assert.strictEqual(c.canDisableAa(), true, 'only the zoom and the card wait');
     c.zoom(-10);
     c.toggleCard();
-    const before = changes;
-    await until('a change when the spacing ends, for the page to render', () => changes > before);
+    await until('a change when the spacing ends, for the page to render', () => readyOnChange);
     assert.deepStrictEqual([c.canZoom(-10), c.canToggleCard()], [true, true], 'taken again');
     assert.strictEqual(patch.count('aa-density') + patch.count('aa-card'), 0, 'nothing sent while greyed');
     c.close();
