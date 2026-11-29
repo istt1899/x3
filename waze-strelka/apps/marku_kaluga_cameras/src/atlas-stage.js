@@ -5,6 +5,7 @@ const path=require('path');
 const zlib=require('zlib');
 const home=require('./atlas-home.js');
 const detail=require('./atlas-detail.js');
+const art=require('./atlas-mayak-art.js');
 
 // The unit linker places the application bundle beside the original MIT kit.
 // Source tests load the same files from the selected package tree.
@@ -23,7 +24,7 @@ function drawPng(draw,frameHeight) {
     draw(canvas);
     return canvas.png(1);
 }
-const contentLeft=309, contentScale=(width-contentLeft)/width;
+const contentLeft=home.railWidth, contentScale=(width-contentLeft)/width;
 const localX=x=>(x-contentLeft)/contentScale;
 function rectInContent(r){return Object.assign({},r,{x:contentLeft+r.x*contentScale,w:r.w*contentScale});}
 function targets(page,view) {
@@ -47,7 +48,17 @@ function actionTarget(page,view,command){
 // Layout coordinates stretch to the viewport. Glyphs, circular signs and QR
 // modules keep square pixels, including inside the narrower detail pane.
 const rasterCache={};
-const sampleBackground=[16,38,34];
+const sampleBackground=[25,22,19];
+const artId=813;
+let artPixels=null;
+function paintHero(canvas,x,y,w,h){
+    if(!artPixels){
+        artPixels=zlib.inflateSync(Buffer.from(art.encoded,'base64'));
+        if(setImage)setImage(artId,art.width,art.height,artPixels);
+    }
+    if(typeof canvas.picture==='function')canvas.picture(artId,x,y,w,h,0);
+    else canvas.drawImage(artPixels,art.width,art.height,x,y,w,h);
+}
 function paintRaster(canvas,target,encoded,sw,sh,x,y,w,h,style){
     const brightness=style?style.brightnessPct/100:1,opacity=style?style.opacityPct/100:1;
     let picture=rasterCache[target];
@@ -78,6 +89,7 @@ function paneCanvas(canvas,left,sx,sy,offsetY) {
         scaleX:sx/sy,
         subscene:(a,b,scale,draw)=>draw(paneCanvas(canvas,x(a),sx*scale,sy*scale,y(b))),
         raster:(target,encoded,sw,sh,a,b,w,h,style)=>paintRaster(canvas,target,encoded,sw,sh,x(a),y(b),w*sx,h*sy,style),
+        hero:(a,b,w,h)=>paintHero(canvas,x(a),y(b),w*sx,h*sy),
         square:(a,b,size)=>({canvas,x:Math.round(x(a)),y:Math.round(y(b)),size:Math.floor(size*unit)}),
         fillRect:(a,b,w,h,color)=>{
             const leftEdge=Math.round(x(a)),topEdge=Math.round(y(b));
@@ -93,22 +105,45 @@ function paneCanvas(canvas,left,sx,sy,offsetY) {
         textWidth:(str,size,opts)=>canvas.textWidth(str,size*unit,opts)/sx
     };
 }
+const p=home.colors;
+const detailColors={
+    '#0b1818':p.bg,'#142a28':p.panel,'#203c37':p.tile,'#8bdfc4':p.ink,'#0c211c':p.bg,
+    '#f4f8ed':p.text,'#b8cec6':p.dim,'#3a5850':p.line,'#91a69e':p.dim,'#203630':p.panel,
+    '#102622':p.bg,'#19332e':p.panel,'#132e2b':p.panel,'#36534c':p.line,'#506c63':p.line,
+    '#f0f5ee':p.text,'#86dfc0':p.ink,'#b8ccc4':p.dim,'#769085':p.dim
+};
+function detailPalette(surface){
+    const themed=Object.assign({},surface);
+    for(const method of ['fillRect','roundRect','strokeRoundRect','circle','arc','line','polyline']){
+        themed[method]=(...args)=>{
+            const last=args.length-1;
+            args[last]=detailColors[args[last]]||args[last];
+            return surface[method](...args);
+        };
+    }
+    themed.text=(value,x,y,size,color,options)=>surface.text(
+        String(value==null?'':value).replace(/^Атлас(?=[ •·]|$)/,'Маяк'),
+        x,y,size,detailColors[color]||color,options);
+    themed.subscene=(x,y,scale,draw)=>surface.subscene(x,y,scale,nested=>draw(detailPalette(nested)));
+    return themed;
+}
 function sceneAtSize(canvas,page,view,focus,screenWidth,screenHeight) {
     const sx=screenWidth/width, sy=screenHeight/height;
     const surface=paneCanvas(canvas,0,sx,sy);
     if(page==='trip'){home.drawHome(surface,view,focus);return;}
-    detail.drawDetail(paneCanvas(canvas,contentLeft*sx,contentScale*sx,sy),page,view,focus);
+    const pane=paneCanvas(canvas,contentLeft*sx,contentScale*sx,sy);
+    if(page==='geo')view.draw(pane,focus);
+    else detail.drawDetail(detailPalette(pane),page,view,focus);
     home.drawRail(surface,page,focus);
+    if(page==='geo')return;
     const target=targets(page,view).find(item=>item.kind!=='section' && item.enabled!==false&&(item.focusKey||item.command)===focus);
-    if(target)surface.strokeRoundRect(target.x+2,target.y+2,target.w-4,target.h-4,8,3,'#b6f3bf');
+    if(target)surface.strokeRoundRect(target.x+2,target.y+2,target.w-4,target.h-4,8,3,p.ink);
 }
 function scene(canvas,page,view,focus,interactive) {
     if(interactive)sceneAtSize(canvas,page,view,focus,width,height);
     else if(page==='trip')home.drawSummary(canvas,view);
-    else {
-        canvas.raster=(target,encoded,sw,sh,x,y,w,h,style)=>paintRaster(canvas,target,encoded,sw,sh,x,y,w,h,style);
-        detail.drawSummary(canvas,page,view);
-    }
+    else if(page==='geo')view.drawSummary(paneCanvas(canvas,0,1,1),focus);
+    else detail.drawSummary(detailPalette(paneCanvas(canvas,0,1,1)),page,view);
 }
 function sameSize(placement,screen) {
     return !!(placement && screen && placement.w===screen.w && placement.h===screen.h);
@@ -123,6 +158,7 @@ class Stage {
     constructor(log,invoke,invalidate,driver,onFocus,onPropose) {
         this.log=log;this.invoke=invoke;this.invalidate=invalidate;this.driver=driver||RenderClient;
         this.onFocus=onFocus||(()=>{});this.onPropose=onPropose||(()=>{});
+        this.socketProbe=null;
         this.gpu=null;this.page=null;this.view=null;this.focus={};this.contentFocus={};this.key=null;this.pressed=null;
         this.hold=null;
         this.sliderPreview=null;this.drag=null;this.nudge=null;this.nudgeTimer=null;this.lastCcu=null;this.placement=null;this.blocked=false;this.dirty=false;this.front=false;this.confirmedFront=false;
@@ -138,9 +174,18 @@ class Stage {
         }
         this.view=view;
         if(!page)return;
-        if(!this.gpu && this.driver.available())this.connect();
+        this.findRenderer();
         if(this.gpu && (changed||signature!==this.key||!sameSize(this.placement,this.gpu.screen)))this.present();
         this.key=signature;
+    }
+    findRenderer() {
+        if(this.gpu || this.socketProbe || !this.page)return;
+        if(this.driver.available()){this.connect();return;}
+        this.socketProbe=setTimeout(()=>{
+            this.socketProbe=null;
+            this.findRenderer();
+        },250);
+        if(this.socketProbe.unref)this.socketProbe.unref();
     }
     connect() {
         const gpu=new this.driver('marku_kaluga_cameras',this.log,{native:true});
@@ -333,7 +378,7 @@ class Stage {
             if((b===1||b===2)&&last.b!==1&&last.b!==2)this.activate(cur);
             return;
         }
-        if(pressedHorizontal && this.page!=='trip'){
+        if(pressedHorizontal){
             this.finishNudge(true);
             const content=items.filter(t=>t.kind!=='section');
             const dest=horizontal<0?items.find(t=>t.kind==='section'&&t.selected):
@@ -357,6 +402,8 @@ class Stage {
     }
     forgetForeground() { this.cancelHold(false);this.confirmedFront=false;this.front=false; }
     release() {
+        clearTimeout(this.socketProbe);
+        this.socketProbe=null;
         const gpu=this.gpu;if(gpu){if(gpu.ready)gpu.claim([]);gpu.grab(false);gpu.show(false);}
         this.lastCcu=null;this.finishNudge(false);this.cancelTouch(false);this.placement=null;this.dirty=false;this.front=false;
     }
@@ -364,4 +411,4 @@ class Stage {
         this.release();this.page=null;if(this.gpu)this.gpu.close();this.gpu=null;
     }
 }
-module.exports={Stage,drawPng,scene,sceneAtSize,targets,actionTarget,width,height,summaryHeight};
+module.exports={Stage,drawPng,scene,sceneAtSize,targets,actionTarget,width,height,contentLeft,summaryHeight};

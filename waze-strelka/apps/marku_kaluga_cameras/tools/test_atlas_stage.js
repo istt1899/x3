@@ -3,7 +3,7 @@
 const assert = require('assert');
 const EventEmitter = require('events');
 const atlas = require('../src/atlas-home.js');
-const {Stage, targets, width, height} = require('../src/atlas-stage.js');
+const {Stage, targets, width, height, contentLeft} = require('../src/atlas-stage.js');
 const {create} = require('./ui_harness.js');
 const kit='../'+require('../mgu-app.json').tree+'/javascript/atlas-kit/';
 const {Canvas}=require(kit+'canvas');
@@ -49,6 +49,7 @@ function verifyEdges(display) {
 }
 const HOME='ST_OnlineApps_StrelkaTrip';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const sectionRow=destination=>atlas.railTargets('trip').findIndex(item=>item.destination===destination);
 function slot(h,command) {
     const app=h.app, prefix='atlasKey'+app._atlasSurface+'_';
     const key=Object.keys(app._atlasKeys).find(name=>name.startsWith(prefix)&&app._atlasKeys[name]&&app._atlasKeys[name].command===command);
@@ -63,6 +64,21 @@ function press(h,command) {
     component.press();
     return component;
 }
+async function lateRenderer() {
+    let online=false;
+    class LateDisplay extends Display {
+        static available() { return online; }
+    }
+    const stage=new Stage(null,()=>{},()=>{},LateDisplay);
+    try {
+        stage.set('trip',atlas.entryModel(),'loading');
+        assert.strictEqual(stage.gpu,null,'RHMI keeps the entry visible while renderd starts');
+        online=true;
+        await new Promise(resolve=>setTimeout(resolve,275));
+        assert(stage.owns(),'late renderer attaches without GPS or service events');
+        verifyEdges(stage.gpu);
+    } finally { stage.close(); }
+}
 async function graphics() {
     const h=create(), app=h.app;
     app._atlasStage.driver=Display;
@@ -70,9 +86,10 @@ async function graphics() {
         await app._setupRhmi();
         await h.enter(HOME);
         const stage=app._atlasStage, display=stage.gpu, menu=atlas.menuTargets();
+        const maps=menu.find(item=>item.destination==='main');
         verifyEdges(display);
         assert(!display.grabbing);
-        display.tap(menu[1]);
+        display.tap(maps);
         assert.strictEqual(h.current(),HOME,'background touch discarded');
         display.front(true);
         assert.strictEqual(slot(h,'tripCamera').visible,false);
@@ -80,8 +97,12 @@ async function graphics() {
         assert.strictEqual(h.current(),HOME,'native duplicate events behind overlay are ignored');
         display.knob(65535,0);
         display.knob(0,0);
-        assert.strictEqual(stage.focus.trip,'tripMaps','16-bit rotation wraps');
-        display.knob(0,1);
+        assert.strictEqual(stage.focus.trip,'tripDiagnostics','16-bit rotation wraps');
+        display.knob(0,0,10);
+        assert.strictEqual(stage.focus.trip,'atlasNav:trip','left tilt opens the section rail from home');
+        display.knob(sectionRow('main'),0);
+        assert.strictEqual(stage.focus.trip,'atlasNav:main');
+        display.knob(sectionRow('main'),1);
         assert.strictEqual(h.current(),'ST_OnlineApps_WazeCluster');
         assert(display.grabbing && stage.front,'page switching retains the last compositor confirmation');
         assert(targets('main',stage.view).every(item=>item.command!=='atlasNative'));
@@ -124,18 +145,18 @@ async function graphics() {
         for(const [w,h] of [[1280,480],[1440,540],[1440,720],[1920,720]]){
             display.resize(w,h);
             assert(stage.owns() && stage.front);
-            delete app._lastPress.tripMaps; // independent drive cycles within a fast test
+            delete app._lastPress[maps.command]; // independent drive cycles within a fast test
             verifyEdges(display);
-            display.tap(menu[1]);
+            display.tap(maps);
             assert.strictEqual(app._shownPage,'main','touch from resized screen opens phone maps');
             verifyEdges(display);
             const next=targets(stage.page,stage.view).find(t=>t.command==='atlasBack');
             display.tap(next);
             assert.strictEqual(app._shownPage,'trip');
         }
-        display.point(1,menu[1].x+8,menu[1].y+8);
+        display.point(1,maps.x+8,maps.y+8);
         display.resize(1280,480);
-        display.point(3,menu[1].x+8,menu[1].y+8);
+        display.point(3,maps.x+8,maps.y+8);
         assert.strictEqual(app._shownPage,'trip','release after resize discards the old contact');
         display.resize(0,720);
         assert(!stage.owns() && !display.visible && !display.grabbing);
@@ -168,8 +189,8 @@ async function native(order) {
         h.rhmi.emit('userEvent',{eventType:'ACTION',sourceId:cam.id});
         assert.strictEqual(h.current(),'ST_OnlineApps_StrelkaCamera');
         const picker=h.byName['atlasSection'+app._atlasSurface];
-        assert.strictEqual(picker.cells.SelectedItem,1);
-        picker.pick(3);
+        assert.strictEqual(picker.cells.SelectedItem,sectionRow('cameraDetail'));
+        picker.pick(sectionRow('regions'));
         assert.strictEqual(app._shownPage,'regions');
         await h.back();assert.strictEqual(app._shownPage,'cameraDetail');
         press(h,'tripCameraDiagnostics');
@@ -195,7 +216,7 @@ async function native(order) {
         press(h,'atlasEdit:cameraSoundDistance');
         assert(h.current().endsWith('_AtlasEditor'));
         assert.strictEqual(app._atlasStage.view.edit.value,'400 м');
-        h.byName['atlasSection'+app._atlasSurface].pick(6);
+        h.byName['atlasSection'+app._atlasSurface].pick(sectionRow('about'));
         assert.strictEqual(app._shownPage,'about');
         await h.back();
         assert(h.current().endsWith('_AtlasEditor'),'a section shortcut preserves the actual editor caller');
@@ -236,9 +257,9 @@ async function slidersAndSections(){
         let bar=all.find(item=>item.source==='cameraCardScale');
         assert(bar&&bar.kind==='slider'&&bar.enabled);
         const rail=all.filter(item=>item.kind==='section');
-        assert.strictEqual(rail.length,7);
+        assert.strictEqual(rail.length,8);
         assert(rail.find(item=>item.destination==='cameras').selected);
-        assert(all.filter(item=>item.kind!=='section').every(item=>item.x>=309));
+        assert(all.filter(item=>item.kind!=='section').every(item=>item.x>=contentLeft));
         const start=bar.track.x+bar.track.w/3, top=bar.y+2;
         display.point(1,start,top);
         display.point(2,bar.track.x+bar.track.w,top);
@@ -320,7 +341,7 @@ async function slidersAndSections(){
         await new Promise(resolve=>setTimeout(resolve,150));
         assert.strictEqual(h.commands.filter(c=>c.cmd==='card-layout').length,before+1,'queued range must not apply to the next profile');
         h.reset();h.setState(calibrationState());
-        h.byName['atlasSection'+app._atlasSurface].pick(6);
+        h.byName['atlasSection'+app._atlasSurface].pick(sectionRow('about'));
         press(h,'atlasCompositionOpen:map');
         assert.strictEqual(stage.view.sheet,2);assert.strictEqual(app._cameraCardTarget,'map');
         press(h,'atlasComposition:speed');
@@ -415,6 +436,7 @@ async function phoneMapControls() {
     }
 }
 async function run() {
+    await lateRenderer();
     await phoneMapControls();
     await graphics();
     await slidersAndSections();

@@ -6,6 +6,7 @@ const harness = require('./ui_harness.js');
 const diagnostic = require('../src/diagnostics_view.js');
 const controls = require('../src/atlas-controls.js');
 const home = require('../src/atlas-home.js');
+const cameraScene = require('../src/atlas-camera-scene.js');
 const fwCommands = ['wocEnable','wocDisable','wocAaEnable','wocAaDisable','wocRestart'];
 
 function stage() {
@@ -59,13 +60,21 @@ async function main() {
         await h.enter(tripState);
         await h.back();
         assert.strictEqual(h.current(),null,'hardware Back leaves the RHMI entry state');
+        const landing=stage(), hero=[];
+        Object.assign(landing.cv,{arc(){},polyline(){},strokeRoundRect(){},hero(...bounds){hero.push(bounds);}});
+        home.drawHome(landing.cv,home.entryModel(),exit.command);
+        assert.deepStrictEqual(hero,[[home.railWidth,69,651,451]]);
+        for(const word of ['Маяк','Главная','Камеры на карте','Ожидание сервиса'])assert(landing.words.includes(word));
+        const left=home.railTargets('trip');
+        assert.strictEqual(left.length,8);
+        assert(left.every((item,i)=>item.x+item.w<home.railWidth&&!left.slice(i+1).some(other=>overlaps(item,other))));
         const metres100=100/111195;
         const map=home.model({atlasMap:{origin:{lat:0,lon:0},roads:[{current:true,
             points:[[0,0],[metres100,metres100]]}]},gpsFix:{headingDeg:45}},h.manifest.version);
         for(const aspect of [0.75,1,1.4]){
             const cv=stage().cv, lines=[];
             Object.assign(cv,{scaleX:aspect,arc(){},polyline(){},strokeRoundRect(){},line(...args){lines.push(args);}});
-            home.drawHome(cv,map,exit.command);
+            cameraScene.map(cv,map,898,85,672,397);
             const road=lines.find(v=>v[4]===9), heading=lines.find(v=>v[4]===4&&v[0]===road[0]&&v[1]===road[1]);
             for(const v of [road,heading])assert(Math.abs((v[2]-v[0])*aspect-(v[1]-v[3]))<1e-7,'45° bearing on screen');
             const ruler=lines.find(v=>v[1]===457&&v[1]===v[3]);
