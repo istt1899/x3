@@ -191,7 +191,7 @@ async function main() {
     await app._tripImage.rendering;
     assert(c.tripStatus.text().includes('Камера пройдена'));
     assert(!c.tripReading.text().includes('Лимит'));
-    await openSectionFromHome('Карты телефона','ST_OnlineApps_WazeCluster');
+    await openFromHome('tripMaps','ST_OnlineApps_WazeCluster');
     await h.back();
     assert.strictEqual(h.current(),HOME);
     await openSectionFromHome('Настройки','ST_OnlineApps_WazeStrelkaCameras');
@@ -203,7 +203,7 @@ async function main() {
     assert(c.tripCameraLimit.text().includes('Лимит 40 км/ч (по карте)'));
     assert(c.tripCameraEvidence.text().includes('OpenStreetMap • участок №23971863 • 2026-09-21'));
     h.setState(state);
-    await openFromHome('tripDiagnostics','ST_OnlineApps_WazeStrelkaDiagnostics');
+    await openSectionFromHome('Диагностика','ST_OnlineApps_WazeStrelkaDiagnostics');
     assert(c.cameraDiagFreeze.press());
     await settle();
     assert.strictEqual(h.current(),'ST_OnlineApps_CameraDiagnosticPhoto');

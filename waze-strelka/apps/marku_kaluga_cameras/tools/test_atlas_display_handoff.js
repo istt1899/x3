@@ -3,6 +3,8 @@
 
 const assert = require('assert');
 const EventEmitter = require('events');
+const fs = require('fs');
+const net = require('net');
 const { Stage, width, height, targets } = require('../src/atlas-stage.js');
 const home = require('../src/atlas-home.js');
 
@@ -115,6 +117,39 @@ function layerNegotiation() {
     }
 }
 
+function preferStoreRenderer() {
+    const originalStat = fs.statSync;
+    const originalConnect = net.createConnection;
+    const official = '/run/mgu-render/render.sock';
+    const community = '/run/mgu-renderd/renderd.sock';
+    function connectToPreferred(expect, available) {
+        const socket = new EventEmitter();
+        socket.write = () => true;
+        socket.destroy = () => {};
+        let connected;
+        fs.statSync = path => ({isSocket: () => available.indexOf(path) >= 0});
+        net.createConnection = path => { connected = path; return socket; };
+        const client = new RenderClient('test', {info() {}, warn() {}}, {native: true, socket: null});
+        try {
+            assert(RenderClient.available());
+            client.connect();
+            assert.strictEqual(connected, expect);
+            socket.emit('connect');
+            const ready = packet(101, [1, 1920, 720, 1]);
+            socket.emit('data', connected === official ? Buffer.concat([packet(0x4d520101, [1, 1, 7]), ready]) : ready);
+            assert(client.ready);
+            assert.strictEqual(client.native, expect === official);
+        } finally {
+            client.close();
+            fs.statSync = originalStat;
+            net.createConnection = originalConnect;
+        }
+    }
+    connectToPreferred(official, [official, community]);
+    connectToPreferred(community, [community]);
+}
+
 stageHandoff();
 layerNegotiation();
-console.log('PASS Mayak display handoff: layer negotiation, viewport and input ownership, stale foreground and gestures');
+if (!process.env.MGU_RENDERD_SOCKET) preferStoreRenderer();
+console.log('PASS Mayak display handoff: layer negotiation, viewport and input ownership, stale foreground, gestures and socket priority');

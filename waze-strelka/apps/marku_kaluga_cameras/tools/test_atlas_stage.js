@@ -95,15 +95,15 @@ async function startupEntry() {
         assert.strictEqual(stage.page,'trip','the tile prepares home before OPEN is acknowledged');
         assert(selector.visible && status.visible && !frame.visible,'home starts as a usable native page');
         assert(!stage.gpu);
-        slot(h,'tripDiagnostics').emit('focus',{focus:true});
-        assert.strictEqual(stage.focus.trip,'tripDiagnostics');
+        slot(h,'tripMaps').emit('focus',{focus:true});
+        assert.strictEqual(stage.focus.trip,'tripMaps');
         await tick();
         assert(acknowledge && flushes>0 && h.byName[HOME].resources>0,
             'native rows reach RHMI without an OPEN response, renderer or PNG');
         h.rhmi.emit('restoreHmi');
         assert(selector.visible && slot(h,'tripCamera').visible,'manager restore keeps home usable');
         h.byName[HOME].emit('visible',{visible:true});
-        assert.strictEqual(stage.focus.trip,'tripDiagnostics','the native echo preserves the current focus');
+        assert.strictEqual(stage.focus.trip,'tripMaps','the native echo preserves the current focus');
 
         online=true;
         await new Promise(resolve=>setTimeout(resolve,275));
@@ -115,7 +115,7 @@ async function startupEntry() {
         display.front(true);
         assert(!selector.visible && !status.visible && !frame.visible,'confirmed fullscreen takes over');
         assert(display.visible && display.grabbing);
-        assert.strictEqual(stage.focus.trip,'tripDiagnostics','fullscreen keeps the native focus');
+        assert.strictEqual(stage.focus.trip,'tripMaps','fullscreen keeps the native focus');
 
         display.front(false);
         press(h,'tripCamera');
@@ -181,6 +181,7 @@ async function cancelledStartupEntry() {
         await tick();
         assert(acknowledge && stage.socketProbe,'the native OPEN and renderer discovery have started');
         app.emit('changeVisibility',{visible:false});
+        app.emit('changeVisibility',{visible:true});
         h.byName[HOME].emit('visible',{visible:true});
         acknowledge();
         await pending;
@@ -202,6 +203,54 @@ async function cancelledStartupEntry() {
         h.close();
     }
 }
+async function visibilityRecovery() {
+    const h=create(), app=h.app, stage=app._atlasStage;
+    const editor='ST_OnlineApps_WazeCluster_AtlasEditor';
+    stage.driver=Display;
+    try {
+        await app._setupRhmi();
+        await h.enter(HOME);
+        const display=stage.gpu;
+        display.front(true);
+        assert(stage.isInteractive());
+
+        app.emit('changeVisibility',{visible:false});
+        assert(!app._visible && !stage.page && !display.grabbing,
+            'leaving for a BMW overlay releases the display and input');
+        display.front(false);
+        app.emit('changeVisibility',{visible:true});
+        assert.strictEqual(stage.page,'trip','app visibility restores the home page without a native state event');
+        assert(slot(h,'tripCamera').visible,'RHMI responds until the compositor confirms Mayak');
+        display.front(true);
+        assert(stage.isInteractive());
+
+        h.byName[HOME].emit('visible',{visible:false});
+        h.rhmi.emit('applicationStackChanged',{OTHER_APP:1});
+        display.front(false);
+        h.rhmi.emit('applicationStackChanged',{ROOT_APP:1});
+        assert.strictEqual(stage.page,'trip','app stack restores a native state that stopped being visible');
+        press(h,'tripCamera');
+        assert.strictEqual(app._shownPage,'cameraDetail','the restored native controls respond to input');
+
+        await h.enter(editor);
+        display.front(true);
+        assert(stage.isInteractive());
+        h.byName[editor].emit('visible',{visible:false});
+        h.rhmi.emit('applicationStackChanged',{ROOT_APP:1});
+        assert.strictEqual(stage.page,'main');
+        assert.strictEqual(app._atlasSurface,'Edit1','returning to the app preserves the current editor');
+        display.front(true);
+        assert(!stage.isInteractive() && h.byName.atlasSectionEdit1.visible,
+            'old compositor confirmation cannot take input from the restored editor fallback');
+        display.front(false);
+        display.front(true);
+        assert(stage.isInteractive(),'fresh compositor confirmation restores fullscreen input');
+    } finally {
+        stage.close();
+        h.close();
+    }
+}
+
 async function graphics() {
     const h=create(), app=h.app;
     app._atlasStage.driver=Display;
@@ -220,7 +269,7 @@ async function graphics() {
         assert.strictEqual(h.current(),HOME,'native duplicate events behind overlay are ignored');
         display.knob(65535,0);
         display.knob(0,0);
-        assert.strictEqual(stage.focus.trip,'tripDiagnostics','16-bit rotation wraps');
+        assert.strictEqual(stage.focus.trip,'tripMaps','16-bit rotation wraps');
         display.knob(0,0,10);
         assert.strictEqual(stage.focus.trip,'atlasNav:trip','left tilt opens the section rail from home');
         display.knob(sectionRow('main'),0);
@@ -624,6 +673,7 @@ async function run() {
     await failedStartupEntry();
     await foregroundStartup();
     await cancelledStartupEntry();
+    await visibilityRecovery();
     await phoneMapControls();
     await graphics();
     await slidersAndSections();

@@ -27,12 +27,12 @@ function railTargets(page) {
 }
 
 const cameraButton = button('tripCamera', 'Открыть камеру', railWidth + 680, 135, 588, 58);
-const diagnosticsButton = button('tripDiagnostics', 'Проверить подключение', railWidth + 680, 247, 588, 54);
+const mapButton = button('tripMaps', 'Проверить вывод карты', railWidth + 680, 247, 588, 54);
 const regionsButton = button('tripDatabase', 'Открыть базы', railWidth + 680, 359, 588, 54);
 const editButton = button(scene.open, 'Настроить размер', railWidth + 44, 407, 484, 54);
 const exitButton = button('atlasExit', 'Выход', 1412, 12, 145, 45);
 function menuTargets() {
-    return [cameraButton, diagnosticsButton, regionsButton, editButton, exitButton].concat(railTargets('trip'));
+    return [cameraButton, mapButton, regionsButton, editButton, exitButton].concat(railTargets('trip'));
 }
 
 function model(state, version, centralScale, phoneStatus, regionStatus) {
@@ -88,7 +88,7 @@ function drawHome(c, v, focus) {
 
     const statuses = [
         ['Камеры', v.text.tripCameraStatus, cameraButton],
-        ['Карта телефона', v.phoneStatus, diagnosticsButton],
+        ['Карта телефона', v.phoneStatus, mapButton],
         ['База камер', v.regionStatus, regionsButton]
     ];
     statuses.forEach(([title, status, action], i) => {

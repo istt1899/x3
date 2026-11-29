@@ -215,6 +215,7 @@ class WazeClusterApp extends OnlineApp {
         this._atlasGeoMap = atlasGeoMap.createMap();
         this._atlasPanels = {};
         this._atlasSurface = null;
+        this._atlasResumeSurface = null;
         this._atlasKeys = {};
         this._atlasReady = {};
         this._atlasProposals = {};
@@ -274,7 +275,11 @@ class WazeClusterApp extends OnlineApp {
         this.on('error', (err) => logger.warn(`OnlineApp error: ${err && err.message}`));
         this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
         this.on('changeVisibility', (data) => {
-            if (data && data.visible === false) {
+            if (!data) return;
+            if (isTrue(data.visible) && this._atlasResumeSurface) {
+                this._sawForeground = true;
+                this._setVisible(true);
+            } else if (data.visible === false) {
                 this._setVisible(false);
             }
         });
@@ -795,6 +800,7 @@ class WazeClusterApp extends OnlineApp {
          * its stack change may have come first and opened the Logs page's socket */
         this._hideAtlas();
         this._atlasSurface = null;
+        this._atlasResumeSurface = null;
         this._atlasPanels = {};
         this._atlasHistory = ['trip'];
         this._atlasParents = {};
@@ -879,12 +885,22 @@ class WazeClusterApp extends OnlineApp {
             this._logs.close();
             this._cameras.close();
         }
-        if (this._shutdownPromise || this._visible === visible) {
+        const changed = this._visible !== visible;
+        // A BMW overlay can hide the RHMI state, then report only that
+        // the app is back. Resume the same native page or editor.
+        const resumeSurface = visible && !this._atlasSurface && !this._atlasRequested && this._atlasResumeSurface;
+        if (this._shutdownPromise || (!changed && !resumeSurface)) {
             return;
         }
-        this._visible = visible;
-        logger.info(`page ${visible ? 'visible' : 'hidden'}`);
-        this._reportVisibilityStatus(visible);
+        if (resumeSurface) {
+            this._atlasStage.forgetForeground();
+            this._atlasSurface = resumeSurface;
+        }
+        if (changed) {
+            this._visible = visible;
+            logger.info(`page ${visible ? 'visible' : 'hidden'}`);
+            this._reportVisibilityStatus(visible);
+        }
         if (visible) {
             this._control.open();
             this._cameras.open();
@@ -1597,7 +1613,10 @@ class WazeClusterApp extends OnlineApp {
                 if (entry.completed) this._atlasEntryOpen = null;
             }
             if (this._visible && this._atlasSurface === stem && this._pages.trip &&
-                this._atlasRequested !== 'trip') return;
+                this._atlasRequested !== 'trip') {
+                if (!fromTile) this._atlasResumeSurface = stem;
+                return;
+            }
         }
         if(!visible && this._atlasSurface!==stem)return;
         if(!visible || this._atlasSurface!==stem)this._flushAtlasInput();
@@ -1620,6 +1639,7 @@ class WazeClusterApp extends OnlineApp {
             this._atlasRequested=null;
             if(this._atlasSurface!==stem)this._hideAtlas();
             this._atlasSurface=stem;
+            if(!fromTile)this._atlasResumeSurface=stem;
             const previous=this._atlasHistory.lastIndexOf(page);
             if(previous>=0)this._atlasHistory.length=previous+1;
             else this._atlasHistory.push(page);

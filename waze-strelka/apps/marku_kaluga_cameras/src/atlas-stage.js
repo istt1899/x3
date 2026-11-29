@@ -424,7 +424,7 @@ class Stage {
         // X_STATE has no frame or viewport id. On the same socket, wait for
         // SHOW(false) before accepting a new on-screen event after a reset.
         if(!gpu || !gpu.ready)this.awaitHidden=false;
-        else if(gpu.visible && this.confirmedFront)this.awaitHidden=true;
+        else if(this.confirmedFront)this.awaitHidden=true;
         const previous=this.front;
         this.cancelHold(false);
         this.confirmedFront=false;
