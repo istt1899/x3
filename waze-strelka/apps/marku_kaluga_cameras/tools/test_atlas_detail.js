@@ -100,12 +100,17 @@ async function main() {
                 assert(!view.buttons.slice(i+1).some(c=>overlaps(button,c)),view.page+' overlapping actions');
             });
         }
-        for (const label of ['Карта на приборке: ожидание телефона', 'Карта на приборке: показывается']) {
+        for (const [clusterState,label] of [['waiting-phone','Приборы · Ожидание карты с телефона'],
+                ['showing','Приборы · Карта отображается']]) {
             const view=detail.model('main',Object.assign({},input,{phoneMaps:{cluster:true,hud:false,available:true,
-                width:35,offset:[0,0],centerScale:100,clusterStatus:label}}));
-            const art=stage();
+                canChange:{cluster:true,hud:true},width:35,offset:[0,0],centerScale:100,clusterState,hudState:'off'}}));
+            const art=stage(), summary=stage();
             detail.drawDetail(art.cv,'main',view,view.buttons[0].command);
-            assert(art.words.includes(label), 'the default map page shows the current state of the live stream');
+            detail.drawSummary(summary.cv,'main',view);
+            for(const frame of [art,summary]){
+                assert(frame.words.includes(label), 'the map page shows the live stream independently of preferences');
+                assert(frame.words.includes('HUD · Вывод выключен'), 'the map page shows each output separately');
+            }
             assert.strictEqual(view.buttons.find(b=>b.focusKey==='atlasSwitch:cluster').selected,true);
         }
         const nativeBackings=new Set();
@@ -115,7 +120,7 @@ async function main() {
             assert(Object.values(surface.components).some(c=>c.name==='atlasFrame'+baseId),page);
             const written={'cell:wocShowOn:SelectedItem':2};
             Object.keys(controls.sliders).forEach(id=>{written['cell:'+id+':0:Value']=1;});
-            const mapState={cluster:true,hud:true,available:true,width:35,offset:[0,0],centerScale:100};
+            const mapState={cluster:true,hud:true,available:true,canChange:{cluster:true,hud:true},width:35,offset:[0,0],centerScale:100};
             const data=Object.assign({},input,{written,phoneMaps:mapState});
             const initial=detail.model(page,data);
             let panel={sheet:0,edit:null};
@@ -184,7 +189,7 @@ async function main() {
         const selectedTab=()=>dashboard().buttons.filter(b=>b.kind==='diagTab' && b.selected).map(b=>b.label);
         assert.deepStrictEqual(dashboard().buttons.filter(b=>b.kind==='diagTab').map(b=>b.label),
             ['Сводка','GPS','Сервис','Камера','Вывод','База']);
-        assert.deepStrictEqual(dashboard().diagnosticCards.map(r=>r[0]),['GPS','Сервис камер','Камера','Вывод','База']);
+        assert.deepStrictEqual(dashboard().diagnosticCards.map(r=>r[0]),['GPS','Сервис камер','Камера','Вывод предупреждений','База']);
         assert(dashboard().buttons.some(b=>b.command==='cameraDiagFreeze' && b.enabled));
         app._atlasAction('atlasDiagnostic:service');
         assert.deepStrictEqual(selectedTab(),['Сервис']);
@@ -202,7 +207,7 @@ async function main() {
         assert.deepStrictEqual(selectedTab(),['GPS']);
         const disconnected=detail.model('diagnostics',{state:null,written:{}});
         assert(disconnected.diagnosticCards.some(r=>r[0]==='Сервис камер' && r[1]==='Нет связи'));
-        assert(disconnected.diagnosticCards.some(r=>r[0]==='Вывод' && r[1]==='HUD — · приборы —'));
+        assert(disconnected.diagnosticCards.some(r=>r[0]==='Вывод предупреждений' && r[1]==='HUD — · приборы —'));
         const liveReport=()=>detail.model('diagnostics',{state:base,written:app._written}).report;
         assert.strictEqual(liveReport().selected,1);assert(liveReport().title.indexOf('GPS')===0);
         const before=liveReport().lines.slice();
@@ -239,7 +244,7 @@ async function main() {
         const shotInput=Object.assign({},input,{snapshot,written:{}}),photo=detail.model('diagnosticPhoto',shotInput).photo;
         const captured=detail.model('diagnosticPhoto',shotInput).diagnosticCards;
         assert(captured.some(r=>r[0]==='Камера' && r[1].includes('180 м')));
-        assert(captured.some(r=>r[0]==='Вывод' && r[1].includes('HUD Вкл.')));
+        assert(captured.some(r=>r[0]==='Вывод предупреждений' && r[1].includes('HUD Вкл.')));
         delete base.alert;base.outputs.hud=false;
         assert.deepStrictEqual(detail.model('diagnosticPhoto',shotInput).diagnosticCards,captured);
         assert.strictEqual(photo.length,8);assert(photo[7].includes('В спину'));assert.deepStrictEqual(detail.model('diagnosticPhoto',shotInput).photo,photo);

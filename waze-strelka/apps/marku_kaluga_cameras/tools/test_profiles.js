@@ -113,7 +113,7 @@ async function main() {
         const log = quiet();
         const read = sessionReader(builders(() => v), log);
         for (v of ['', 'x'.repeat(129), 'a/b', '../x', '__proto__', 42, null, { value: 'A' }, ['A']]) {
-            await assert.rejects(read(), /no profile id read/, JSON.stringify(v));
+            await assert.rejects(read, /no profile id read/, JSON.stringify(v));
         }
         assert.strictEqual(log.lines.filter((l) => /^warn: driver profiles/.test(l)).length, 1, log.lines.join('\n'));
     });
@@ -130,20 +130,20 @@ async function main() {
     });
     await check('the reader: a read that fails is rejected (nothing changes)', async () => {
         const read = sessionReader(builders(() => 'A', { readFails: true }), quiet());
-        await assert.rejects(read());
+        await assert.rejects(read);
     });
     await check('the reader: a proxy slow to set up, or failing to start, is rejected and set up again later, with backoff', async () => {
         for (const opts of [{ buildUnavailable: 2 }, { buildHangs: 2 }, { initHangs: 2 }, { initFails: 2 }]) {
             const b = builders(() => 'driverA', opts);
             const read = sessionReader(b, quiet(), { readMs: 40, retryMs: 200, retryMaxMs: 2000 });
-            await assert.rejects(read(), JSON.stringify(opts));
-            await assert.rejects(read(), /set up again later/, 'not set up again before the backoff');
+            await assert.rejects(read, JSON.stringify(opts));
+            await assert.rejects(read, /set up again later/, 'not set up again before the backoff');
             assert.strictEqual(b.built.length, 1);
             await sleep(260);
-            await assert.rejects(read(), JSON.stringify(opts));
+            await assert.rejects(read, JSON.stringify(opts));
             assert.strictEqual(b.built.length, 2);
             await sleep(100);
-            await assert.rejects(read(), /set up again later/, 'the backoff doubled');
+            await assert.rejects(read, /set up again later/, 'the backoff doubled');
             await sleep(500);
             assert.strictEqual(await read(), 'driverA', `${JSON.stringify(opts)}: set up at the third try`);
             assert.strictEqual(b.built.length, 3);
@@ -549,6 +549,81 @@ async function main() {
             assert.strictEqual(write.profile, null);
             assert.strictEqual(write.own, 0);
             assert.deepStrictEqual(patch.own.driverB, settings(1, 0, 60, -40, 0, 0));
+        } finally {
+            sync.stop();
+            control.close();
+            await renderer.close();
+            await patch.close();
+        }
+    });
+    await check('both saved displays recover in the background, and an offline change applies after both services reconnect', async () => {
+        const patch = new FakePatch(PSOCK);
+        patch.profileWriteGuards = true;
+        patch.own.driverB = settings(1, 1, 0, 0, 0, 0);
+        patch.active = 'driverB';
+        patch.map = patch.own.driverB;
+        const send = patch._send.bind(patch);
+        let heldAck;
+        patch._send = (socket, msg) => {
+            if (msg.ev === 'cluster-reply' && msg.cluster === 0) heldAck = () => send(socket, msg);
+            else send(socket, msg);
+        };
+        const renderer = new FakeRender(RSOCK);
+        renderer.cluster = 0;
+        const control = new WazeClusterControl({ patchPath: PSOCK, renderPath: RSOCK, retryMs: POLL,
+            mapWriteTarget: () => sync.mapWriteTarget(), confirmMapWrite: (target) => sync.confirmMapWrite(target) });
+        const sync = new ProfileSync({ control, readProfile: () => Promise.resolve('driverB'), patchPath: PSOCK,
+            renderPath: RSOCK, pollMs: POLL, replyMs: 150 });
+        control.patch.on('connect', () => sync.invalidatePatchProfile());
+        await patch.listen();
+        await renderer.listen();
+        sync.start();
+        try {
+            await until('both outputs restored with the page closed', () => renderer.cluster === 1 && renderer.hud === 1);
+            assert(!control.connectedRender(), 'the display page was never opened');
+            control.open();
+            await until('saved preferences available', () => sync.profile === 'driverB' && control.canSetMapOutput('cluster', false) &&
+                control.renderStatus && control.clusterOn() && control.hudOn());
+            assert.strictEqual(control.mapOutputState('cluster'), 'waiting-patch', 'saved option is not an active map');
+            patch.announce('patched', 'high');
+            await until('waits for phone', () => control.mapOutputState('cluster') === 'waiting-phone' &&
+                control.mapOutputState('hud') === 'waiting-phone');
+            renderer.stream(true);
+            await until('both displays show the first phone stream', () => control.mapOutputState('cluster') === 'showing' &&
+                control.mapOutputState('hud') === 'showing');
+            renderer.hudState = 'showing';
+            renderer.announce('unsupported');
+            await until('cluster unsupported but HUD still showing', () => control.mapOutputState('cluster') === 'blocked' &&
+                control.mapOutputState('hud') === 'showing');
+            renderer.hudState = null;
+            renderer.stream(false);
+            await until('phone stream lost', () => control.mapOutputState('hud') === 'waiting-phone');
+            await renderer.close();
+            await until('renderer disconnected', () => !control.connectedRender());
+
+            assert.strictEqual(control.clusterOn(), true);
+            assert.strictEqual(control.mapOutputState('cluster'), 'waiting-renderer');
+            const before = patch.received.length;
+            await control.setMapOutput('cluster', false);
+            await until('patch received the one display command', () => !!heldAck);
+            assert.deepStrictEqual(patch.received.slice(before).filter((msg) => msg.cmd === 'cluster' || msg.cmd === 'hud'),
+                [{ cmd: 'cluster', on: 0, profile: 'driverB', own: 1 }]);
+            assert(!control.canSetMapOutput('cluster', true), 'one write per output waits for its save acknowledgement');
+            assert.strictEqual(control.hudOn(), true);
+            heldAck();
+            await until('offline choice acknowledged', () => control.clusterOn() === false && control.canSetMapOutput('cluster', true));
+
+            const oldProfiles = patch.count('profile');
+            patch.current = undefined;
+            patch.dropClients();
+            await until('restarted patch daemon received the profile', () => patch.count('profile') > oldProfiles && patch.current === 'driverB');
+            renderer.cluster = 1;
+            renderer.hud = 0;
+            await renderer.listen();
+            await until('renderer restored the new choice after its restart', () => renderer.cluster === 0 && renderer.hud === 1);
+            renderer.stream(true);
+            await until('HUD resumes on phone reconnect and cluster remains off', () => control.mapOutputState('hud') === 'showing' &&
+                control.mapOutputState('cluster') === 'off');
         } finally {
             sync.stop();
             control.close();

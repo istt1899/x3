@@ -58,7 +58,7 @@ function cards(page, state, version) {
     default:
         return [['GPS', gps], ['Сервис камер', service], ['Камера', ride.text.tripCameraStatus +
             (ride.distance === null ? '' : ' · ' + measure(ride.distance, 'м'))],
-            ['Вывод', 'HUD ' + flag(out.hud) + ' · приборы ' + flag(out.cluster)],
+            ['Вывод предупреждений', 'HUD ' + flag(out.hud) + ' · приборы ' + flag(out.cluster)],
             ['База', [regionLabel, countSummary].filter(value => value !== missing).join(' · ') || missing]];
     }
 }

@@ -213,13 +213,22 @@ class ProfileSync extends EventEmitter {
         this._chain = Promise.resolve();
         this._timer = null;
         this._stopped = true;
+        this._outputCheckRevision = 0;
+        if (this._control) {
+            this._control.on('render-connect', () => this._requestOutputCheck());
+            this._control.on('output-recheck', () => this._requestOutputCheck());
+        }
+    }
+
+    _requestOutputCheck() {
+        this._checkOutputs = true;
+        this._outputCheckRevision++;
     }
 
     start() {
         if (this._stopped && this._read) {
             this._stopped = false;
-            this._checkOutputs = true;
-            this._startupRevision = this._control && this._control.outputRevision;
+            this._requestOutputCheck();
             this._poll();
         }
     }
@@ -322,6 +331,8 @@ class ProfileSync extends EventEmitter {
                 return undefined;
             }
             const ev = `${msg.cmd}-reply`;
+            const revision = this._control ? this._control.mapOutputSnapshot() : undefined;
+            const checkRevision = this._outputCheckRevision;
             return askOnce(this._patchPath, msg, (m) => m.ev === ev || (m.ev === 'refused' && m.cmd === msg.cmd), this._replyMs)
                 .then(async (r) => {
                     if (this._stopped) return;
@@ -335,10 +346,13 @@ class ProfileSync extends EventEmitter {
                         if (this._control) this._control.setProfileMapWrites(r.own_settings);
                         this._log.info(`driver profile: ${r.own ? 'its own' : 'the shared'} map settings${r.changed ? ', applied' : ''}`);
                         const settings = r.settings;
-                        if (r.changed && settings) {
+                        const superseded = this._control && (revision === null || this._control.mapOutputSnapshot() !== revision);
+                        if (this._control && !superseded) this._control.noteMapSettings(settings);
+                        if (r.changed && settings && !superseded) {
                             this._toRender(settings);
                         } else if ((this._checkOutputs || (settings && settings.hud_keep_shown === 1)) && msg.cmd === 'profile') {
-                            this._checkOutputs = !(await this._restoreOutputs(settings));
+                            const restored = await this._restoreOutputs(settings, revision);
+                            if (checkRevision === this._outputCheckRevision) this._checkOutputs = !restored;
                         }
                         if (!this._stopped && r.id === msg.id && settings) {
                             if (settings.hud_keep_shown === 1) {
@@ -396,11 +410,10 @@ class ProfileSync extends EventEmitter {
     }
 
     /* A missing settings argument checks only the priority flag. Saved
-     * output choices are reconciled separately on startup or profile change. */
-    async _restoreOutputs(settings) {
+     * output choices are reconciled on startup, reconnect or profile change. */
+    async _restoreOutputs(settings, revision) {
         const control = this._control;
-        const outputsSuperseded = () => control && control.outputRevision !== this._startupRevision;
-        const known = (s) => s && [s.cluster, s.hud].every((v) => v === 0 || v === 1);
+        const known = (value) => value === 0 || value === 1;
         if (this._stopped) return true;
         const busy = (status) => status.ev === 'status' && status.state === 'error' && status.reason === 'busy';
         const order = settings && settings.hud && !settings.cluster ? ['hud', 'cluster'] : ['cluster', 'hud'];
@@ -408,10 +421,12 @@ class ProfileSync extends EventEmitter {
         const reconcile = (status, send) => {
             if (this._stopped) return true;
             if (!status || status.ev !== 'status' || busy(status)) return false;
-            const changes = !outputsSuperseded() && known(settings) && known(status)
-                ? order.filter((display) => status[display] !== settings[display]) : [];
+            const superseded = settings && control && (revision === null || control.mapOutputSnapshot() !== revision);
+            const changes = settings && !superseded
+                ? order.filter((display) => known(status[display]) && known(settings[display]) && status[display] !== settings[display])
+                : [];
             const hudCoversStock = status.hud_keep_shown === 1;
-            if (!changes.length && !hudCoversStock) return true;
+            if (!changes.length && !hudCoversStock) return !superseded;
             if (!sent) {
                 sent = true;
                 if (hudCoversStock) {

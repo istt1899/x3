@@ -901,6 +901,8 @@ async function main() {
         console.log('ok   no row came or went but CarPlay Wi-Fi, its line and the restart\'s; the buttons were greyed and enabled in place; ' +
             'info rows as Name: Value');
 
+        assert(!byName.wocLogsQr.text, 'QR resource is only created when the Logs page is opened');
+
         /* ---- the Logs page ---- */
         const lserver = new FakeLogs(LSOCK);
         await lserver.listen();

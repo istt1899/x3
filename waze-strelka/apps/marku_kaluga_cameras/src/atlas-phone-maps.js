@@ -4,13 +4,42 @@
 const names = {cluster:'Приборная панель', hud:'Проекция HUD'};
 const center = 'atlasCenterMapScale';
 const layouts = ['Вывод карты','Центральный экран','Проекция HUD','Приборная панель','Параметры навигации','Другие разделы'];
-const HOLD_MS = 700;
+const outputLabels = {
+    off:'Вывод выключен',
+    unknown:'Состояние неизвестно',
+    'waiting-renderer':'Ожидание службы вывода',
+    'waiting-patch':'Ожидание подключения карты',
+    'waiting-phone':'Ожидание карты с телефона',
+    starting:'Запуск карты',
+    showing:'Карта отображается',
+    blocked:'Вывод ограничен',
+    error:'Ошибка вывода',
+    frozen:'Кадр не обновляется'
+};
 
+function outputLabel(state) {
+    return outputLabels[state] || outputLabels.unknown;
+}
+function outputLines(m) {
+    return ['Приборы · '+outputLabel(m.clusterState), 'HUD · '+outputLabel(m.hudState)];
+}
+function homeStatus(m) {
+    if (m.clusterState==='showing') return m.hudState==='showing'?'Карта на приборах и HUD':'Карта на приборах';
+    if (m.hudState==='showing') return 'Карта на HUD';
+    if (m.cluster===true) return outputLabel(m.clusterState);
+    if (m.hud===true) return outputLabel(m.hudState);
+    return outputLabel(m.clusterState==='off'?m.hudState:m.clusterState);
+}
 function status(control, scale) {
+    const cluster=control.clusterOn(), hud=control.hudOn();
     return {
-        cluster:control.clusterOn(), hud:control.hudOn(), available:control.canChooseShownOn(),
+        cluster, hud, available:control.canChooseShownOn(),
+        canChange:{
+            cluster:typeof cluster==='boolean' && control.canSetMapOutput('cluster', !cluster),
+            hud:typeof hud==='boolean' && control.canSetMapOutput('hud', !hud)
+        },
         hudDisabled:control.hudDisabled(), width:control.hudWidth(), offset:control.hudOffset(),
-        clusterStatus:control.mapText(), hudStatus:control.hudText(),
+        clusterState:control.mapOutputState('cluster'), hudState:control.mapOutputState('hud'),
         error:control.mapSaveError || '', centerScale:scale.get(center), centerError:scale.error || ''
     };
 }
@@ -18,17 +47,9 @@ function groups(v, regular) {
     const m=v.maps, outputs=Object.keys(names).map(display=>{
         const on=m[display], want=on===false ? 1 : 0;
         return {source:'wocShowOn', command:'atlasMapOutput:'+display+':'+want,
-            label:names[display], kind:'toggle', selected:on, holdMs:HOLD_MS, focusKey:'atlasSwitch:'+display,
-            enabled:typeof on==='boolean' && m.available && !(display==='hud' && !on && m.hudDisabled)};
+            label:names[display], kind:'toggle', selected:on, focusKey:'atlasSwitch:'+display,
+            enabled:!!(m.canChange && m.canChange[display])};
     });
-    if (v.interactive) v.mapConfirm=null;
-    if (v.mapConfirm) {
-        const target=outputs.find(b=>b.command===v.mapConfirm && b.enabled);
-        if(target){
-            outputs.push({command:'atlasMapConfirm',label:target.selected?'Подтвердить выключение':'Подтвердить включение',enabled:true},
-                {command:'atlasMapCancel',label:'Отмена',enabled:true});
-        } else v.mapConfirm=null;
-    }
     // These are ordinary Atlas pages. A fixed BMW slot has no size/position writes.
     const step=(m.centerScale-65)/5;
     const preview={source:center,command:'atlasEdit:atlasCenterMapScale',label:'Размер предпросмотра',value:m.centerScale+' %',
@@ -88,13 +109,13 @@ function draw(cv,v,words,P,compact) {
     const x=compact?700:left, y=compact?top+40:top+228, room=compact?855:w;
     let line='',note='';
     if(sheet===0){
-        const summary=m.cluster===null||m.hud===null?'Состояние выходов неизвестно':
-            m.cluster&&m.hud?'Приборы и HUD':m.cluster?'Приборная панель':m.hud?'Проекция HUD':'Оба выхода выключены';
-        line=(m.cluster && m.clusterStatus) || (m.hud && m.hudStatus) || summary;
-        note=v.mapConfirm?'Подтверждение · '+names[v.mapConfirm.split(':')[1]]:
-            !m.available?'Ожидание данных службы вывода':v.holding?'Удерживайте до переключения':
-            v.interactive?'Удерживайте нужный выход 0,7 с':'Выберите выход и подтвердите изменение';
-    }else if(sheet===1){
+        const lines=outputLines(m), first=compact?y:y-10;
+        words(cv,lines[0],x,first,24,room,P.text,true);
+        words(cv,lines[1],x,first+34,24,room,P.text,true);
+        if(m.error)words(cv,m.error,x,first+67,20,room,P.gold);
+        return;
+    }
+    if(sheet===1){
         line='Масштаб схемы · '+m.centerScale+' %';note='Полноэкранной картой управляет телефон';
     }else if(sheet===2){
         line=m.width===null?'Размер неизвестен':m.width===0?'Размер · штатный':'Ширина · '+m.width+' %';
@@ -109,4 +130,4 @@ function draw(cv,v,words,P,compact) {
     words(cv,line,x,y,26,room,P.text,true);
     words(cv,(sheet===1 && m.centerError)||m.error||note,x,y+38,22,room,(m.error || sheet===1 && m.centerError)?P.gold:P.dim);
 }
-module.exports={status,groups,draw,diagram,stepFor,names,HOLD_MS};
+module.exports={status,groups,draw,diagram,stepFor,outputLines,homeStatus};

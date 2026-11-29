@@ -327,9 +327,9 @@ class FakePatch extends LineServer {
             const v = msg.cmd === 'hud-pos' ? [msg.hud_x, msg.hud_y] : [msg.cmd === 'hud-size' ? msg.hud_width_pct : msg.on];
             this.map = Object.assign({}, this.map);
             MAP[msg.cmd].forEach((k, i) => { this.map[k] = v[i]; });
-            if (msg.cmd === 'hud-keep-shown') {
-                this._send(socket, { ev: 'hud-keep-shown-reply', ok: true, hud_keep_shown: this.map.hud_keep_shown });
-            }
+            const saved = { ev: msg.cmd + '-reply', ok: true };
+            for (const key of MAP[msg.cmd]) saved[key] = this.map[key];
+            this._send(socket, saved);
             return;
         }
         if (msg.cmd === 'reboot') {

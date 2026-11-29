@@ -165,8 +165,6 @@ function model(page, input) {
     }else if(page==='main'){
         v.maps=context.phoneMaps || {cluster:null,hud:null,available:false,hudDisabled:false,
             width:null,offset:null,error:'',centerScale:100,centerError:''};
-        v.mapConfirm=context.atlasPanel && context.atlasPanel.mapConfirm || null;
-        v.interactive=context.mapInteractive===true;
         set('Навигация телефона','Apple CarPlay / Android Auto',[
             ['CarPlay',w('wocStatus')],['Android Auto',w('wocAaStatus')],['На приборной панели',w('wocMap')],
             ['Проекция HUD',w('wocHud')],['Масштаб Android Auto',w('wocAaZoom')],['Положение на HUD',w('wocHudPos')] ]);

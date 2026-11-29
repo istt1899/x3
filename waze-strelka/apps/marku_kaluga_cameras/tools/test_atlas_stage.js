@@ -79,6 +79,89 @@ async function lateRenderer() {
         verifyEdges(stage.gpu);
     } finally { stage.close(); }
 }
+async function startupEntry() {
+    const h=create(), app=h.app;
+    const frame=h.byName.atlasFrame13;
+    const rows=[h.byName.atlasSection13,h.byName.atlasStatus13]
+        .concat(Object.keys(h.byName).filter(name=>name.startsWith('atlasKey13_')).map(name=>h.byName[name]));
+    let online=false;
+    class LateDisplay extends Display {
+        static available() { return online; }
+    }
+    app._atlasStage.driver=LateDisplay;
+    h.rhmi.flush=()=>Promise.resolve();
+    let entries=0;
+    h.rhmi.openEntryState=()=>{
+        entries++;
+        assert.strictEqual(frame.cells['0:Graphic'],'atlas_entry.png');
+        assert(frame.visible && rows.every(row=>!row.visible),'Mayak is painted before opening the iDrive state');
+        return h.enter(HOME);
+    };
+    try {
+        await app._setupRhmi();
+        await app._prepareAtlasEntry(); // registration preloads the first entry
+        await app._onEntryPointExecute('mayak');
+        assert(app._atlasIntroTimer && !app._atlasStage.gpu);
+        const intro=app._atlasIntroTimer;
+        await new Promise(resolve=>setTimeout(resolve,800)); // beyond the previous grace period
+        h.rhmi.emit('restoreHmi');
+        assert.strictEqual(app._atlasIntroTimer,intro,'manager restore keeps the startup handoff');
+        assert(frame.visible && rows.every(row=>!row.visible),'native list stays hidden while waiting');
+        online=true;
+        await new Promise(resolve=>setTimeout(resolve,275));
+        const display=app._atlasStage.gpu;
+        verifyEdges(display);
+        assert(frame.visible && rows.every(row=>!row.visible),'connection is insufficient without fullscreen acknowledgement');
+        display.front(true);
+        assert(!app._atlasIntroTimer && !frame.visible,'fullscreen takes over immediately');
+        assert(rows.every(row=>!row.visible));
+        assert(display.visible && display.grabbing);
+
+        await h.back();
+        app._setVisible(false);
+        await app._onEntryPointExecute('mayak');
+        assert.strictEqual(entries,2);
+        assert(frame.visible && rows.every(row=>!row.visible),'reopening preloads the same artwork');
+        await new Promise(resolve=>setTimeout(resolve,3050));
+        assert(!app._atlasIntroTimer);
+        assert(h.byName.atlasSection13.visible && h.byName.atlasStatus13.visible,'usable BMW fallback if fullscreen never confirms');
+        press(h,'tripCamera');
+        assert.strictEqual(app._shownPage,'cameraDetail');
+    } finally {
+        app._finishAtlasIntro();
+        app._atlasStage.close();
+        h.close();
+    }
+}
+async function cancelledStartupEntry() {
+    const h=create(), app=h.app;
+    const stage=app._atlasStage;
+    h.rhmi.flush=()=>Promise.resolve();
+    let acknowledge;
+    h.rhmi.openEntryState=()=>new Promise(resolve=>{acknowledge=resolve;});
+    try {
+        await app._setupRhmi();
+        await app._prepareAtlasEntry();
+        const pending=app._onEntryPointExecute('mayak');
+        await tick();
+        assert(acknowledge,'the native OPEN was submitted');
+        app.emit('changeVisibility',{visible:false});
+        h.byName[HOME].emit('visible',{visible:true});
+        acknowledge();
+        await pending;
+        assert(!app._visible && !stage.page,'an old native OPEN cannot restore Mayak over another BMW app');
+        h.byName[HOME].emit('visible',{visible:true});
+        assert(!app._visible,'late RHMI visibility after the OPEN acknowledgement is also ignored');
+
+        h.rhmi.openEntryState=()=>Promise.resolve();
+        await app._onEntryPointExecute('mayak');
+        assert(app._visible && stage.page==='trip','an explicit re-entry works even without a native visibility event');
+    } finally {
+        app._finishAtlasIntro();
+        stage.close();
+        h.close();
+    }
+}
 async function graphics() {
     const h=create(), app=h.app;
     app._atlasStage.driver=Display;
@@ -181,9 +264,13 @@ async function native(order) {
             assert.strictEqual(components.filter(c=>/^atlasFrame/.test(c.name)).length,1,state.name);
         }
         const currentFrame=app._atlasSurface;
+        h.rhmi.flush=()=>Promise.resolve();
         h.rhmi.openEntryState=()=>Promise.resolve(); // active tile: no repeated HMI visible signal
         await app._onEntryPointExecute('native-tile');
         assert.strictEqual(app._atlasSurface,currentFrame);
+        assert(app._atlasIntroTimer,'reselecting keeps the graphical startup path');
+        app._finishAtlasIntro();
+        app._renderAtlas();
         assert.strictEqual(h.byName.atlasStatus13.visible,true,'status is visible before a PNG arrives');
         const cam=press(h,'tripCamera');
         h.rhmi.emit('userEvent',{eventType:'ACTION',sourceId:cam.id});
@@ -356,58 +443,66 @@ async function phoneMapControls() {
     const fs=require('fs'), path=require('path');
     const dir=fs.mkdtempSync(path.join(require('os').tmpdir(),'atlas-map-preview-'));
     const snapshot={ev:'status',cluster:0,hud:0,hud_state:'idle',hud_width_pct:50,hud_x:0,hud_y:0};
-    const saved={},writes=[];
+    const saved={cluster:0,hud:0},writes=[],patchWrites=[];
     app._atlasScale=new Scale(dir);
     control.patch.link=control.render.link='up';
-    control.patch.send=msg=>{saved[msg.cmd]=msg.on;};
+    control.patch.send=msg=>{
+        if(!['cluster','hud'].includes(msg.cmd))return true;
+        patchWrites.push(msg);
+        saved[msg.cmd]=msg.on;
+        setImmediate(()=>control._onPatch({ev:msg.cmd+'-reply',ok:true,[msg.cmd]:msg.on}));
+        return true;
+    };
     control.render.send=msg=>{
         writes.push(msg);
         if(msg.on!==undefined)snapshot[msg.cmd]=Number(msg.on);
         // This socket is asynchronous on the unit, too.
-        setImmediate(()=>{control._onRender(Object.assign({},snapshot));app._renderAtlas();});
+        setImmediate(()=>control._onRender(Object.assign({},snapshot)));
+        return true;
     };
+    control._onPatch({ev:'status',state:'patched',own_settings:false,settings:Object.assign({},saved)});
     control._onRender(snapshot);
     stage.driver=Display;
-    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     const key=cmd=>targets('main',stage.view).find(b=>b.command===cmd && b.enabled);
+    const settle=async()=>{await tick();await tick();app._renderAtlas();};
     try {
         await app._setupRhmi();
         await h.enter('ST_OnlineApps_WazeCluster');
         const screen=stage.gpu;
-        // Native buttons only report Click. Selection alone never writes the renderer.
-        press(h,'atlasMapOutput:cluster:1');
-        assert.strictEqual(writes.length,0);
-        press(h,'atlasMapCancel');
-        assert.strictEqual(writes.length,0);
-        press(h,'atlasMapOutput:cluster:1');press(h,'atlasMapConfirm');await tick();
-        assert.deepStrictEqual([saved.cluster,saved.hud],[1,0]);
+        // Each input activates a visible switch on a single click, with no second step.
+        const nativeCluster=press(h,'atlasMapOutput:cluster:1');
+        await settle();
+        assert.strictEqual(saved.cluster,1);
         assert.deepStrictEqual(writes,[{cmd:'cluster',on:'1'}]);
         assert.strictEqual(key('atlasMapOutput:cluster:0').selected,true);
+        assert.strictEqual(nativeCluster.cells['0:Text2ndCol'],'Вкл.');
+        assert.strictEqual(stage.view.maps.clusterState,'waiting-phone');
 
         screen.front(true);
         let hud=key('atlasMapOutput:hud:1');
-        assert.strictEqual(hud.holdMs,700);
-        screen.tap(hud);
-        assert.strictEqual(writes.length,1);
+        assert(!hud.holdMs);
         screen.point(1,hud.x+9,hud.y+9);
         screen.point(2,hud.x-30,hud.y+9);
-        assert.strictEqual(stage.hold,null,'dragging off a switch cancels a hold');
         screen.point(3,hud.x+9,hud.y+9);
-        screen.point(1,hud.x+9,hud.y+9);await wait(725);
-        screen.point(3,hud.x+9,hud.y+9);await tick();
-        assert.deepStrictEqual([saved.cluster,saved.hud],[1,1]);
-        assert.strictEqual(writes.length,2,'release after a successful hold never toggles twice');
+        assert.strictEqual(writes.length,1,'a drag outside the switch cancels the tap');
+        screen.tap(hud);
+        await settle();
+        assert.strictEqual(saved.hud,1);
+        assert.strictEqual(writes.length,2);
 
         stage.focus.main='atlasSwitch:cluster';
-        screen.knob(0,0);screen.knob(0,1);screen.knob(0,0);
-        assert.strictEqual(stage.hold,null,'short controller press cancelled');
-        screen.knob(0,1);screen.knob(0,2);await wait(725);screen.knob(0,0);await tick();
+        screen.knob(0,0);screen.knob(0,1);screen.knob(0,2);screen.knob(0,1);screen.knob(0,0);
+        await settle();
         assert.deepStrictEqual([saved.cluster,saved.hud],[0,1]);
+        assert.strictEqual(writes.length,3,'one controller press writes once even when held');
         hud=key('atlasMapOutput:hud:0');
         screen.point(1,hud.x+9,hud.y+9);
         screen.front(false);
-        assert.strictEqual(stage.hold,null,'background transition cancels armed toggle');
-        press(h,'atlasMapOutput:hud:0');press(h,'atlasMapConfirm');await tick();
+        screen.point(3,hud.x+9,hud.y+9);
+        screen.knob(0,1);screen.knob(0,0);
+        assert.strictEqual(writes.length,3,'foreground loss invalidates touch and hardware focus');
+        const nativeHud=press(h,'atlasMapOutput:hud:0');
+        await settle();
         assert.deepStrictEqual([saved.cluster,saved.hud],[0,0]);
         assert.deepStrictEqual(writes.map(m=>m.cmd),['cluster','hud','cluster','hud']);
 
@@ -423,11 +518,34 @@ async function phoneMapControls() {
         assert(!stage.view.buttons.some(b=>b.source==='wocHudSize'||b.command==='wocHudRight'),
             'the fixed instrument slot has no HUD placement actions');
         press(h,'atlasBack');assert.strictEqual(stage.view.sheet,0);
-        control._onRender({ev:'status',hud:1});
+        press(h,'atlasMapOutput:cluster:1');
+        await settle();
+        control.render.link='down';
+        control.renderStatus=null;
         app._renderAtlas();
-        assert.strictEqual(stage.view.maps.cluster,null);
-        assert.strictEqual(stage.view.maps.hud,true);
-        assert(!key('atlasMapOutput:cluster:0') && !key('atlasMapOutput:hud:0'));
+        assert.strictEqual(stage.view.maps.cluster,true);
+        assert.strictEqual(stage.view.maps.clusterState,'waiting-renderer');
+        assert(key('atlasMapOutput:hud:1'),'settings can be saved with the rendering link down');
+        const writesBeforeOff=writes.length;
+        press(h,'atlasMapOutput:cluster:0');
+        await settle();
+        assert.strictEqual(saved.cluster,0,'clicking a pending output off saves it with the renderer down');
+        assert.strictEqual(stage.view.maps.cluster,false);
+        assert.strictEqual(writes.length,writesBeforeOff,'the OFF setting cannot write to a disconnected renderer');
+
+        control.render.link='up';
+        snapshot.cluster=0;
+        control._onRender(snapshot);
+        app._renderAtlas();
+        assert(key('atlasMapOutput:hud:1'),'the old slot is valid immediately before hiding');
+        const patchBeforeHide=patchWrites.length;
+        await h.enter(HOME);
+        delete app._lastPress[nativeHud.desc.name];
+        nativeHud.emit('action');
+        app._atlasAction('atlasMapOutput:hud:1');
+        assert.deepStrictEqual([saved.cluster,saved.hud],[0,0],'a hidden map page cannot use a stale RHMI event');
+        assert.strictEqual(patchWrites.length,patchBeforeHide);
+        assert.strictEqual(writes.length,writesBeforeOff);
     } finally {
         stage.close();control._clearAskedOutput();h.close();
         const file=path.join(dir,'atlasCenterMapScale.json');
@@ -437,6 +555,8 @@ async function phoneMapControls() {
 }
 async function run() {
     await lateRenderer();
+    await startupEntry();
+    await cancelledStartupEntry();
     await phoneMapControls();
     await graphics();
     await slidersAndSections();

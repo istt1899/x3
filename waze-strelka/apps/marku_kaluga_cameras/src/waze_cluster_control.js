@@ -302,6 +302,8 @@ class WazeClusterControl extends EventEmitter {
         this.captureState = { state: 'unavailable' };
         this.mapSaveError = '';
         this.outputRevision = 0;    /* explicit display choices in this app session */
+        this._savedOutputs = {};
+        this._outputWrites = {};
         this.renderStatus = null;   /* the render tool's last status while connected */
 
         this.render = new LineSocket({
@@ -324,10 +326,19 @@ class WazeClusterControl extends EventEmitter {
             this._clearAskedHud();
             this.emit('change');
         };
-        this.render.on('connect', reset);
+        this.render.on('connect', () => {
+            reset();
+            this.emit('render-connect');
+        });
         this.render.on('close', reset);
         this.patch.on('connect', () => { this._forget(); this.emit('change'); });
-        this.patch.on('close', () => { this._forget(); this._restartRequested = false; this.emit('change'); });
+        this.patch.on('close', () => {
+            this._forget();
+            this._restartRequested = false;
+            this._savedOutputs = {};
+            for (const display of ['cluster', 'hud']) this._failOutputWrite(display);
+            this.emit('change');
+        });
     }
 
     /* Open both sockets, each reconnecting while open. */
@@ -342,6 +353,8 @@ class WazeClusterControl extends EventEmitter {
         this._askedPos = null;
         this._clearAskedHud();
         this._clearAskedOutput();
+        for (const display of ['cluster', 'hud']) this._clearOutputWrite(display);
+        this._savedOutputs = {};
         this.render.close();
         this.patch.close();
         this.renderStatus = null;
@@ -399,17 +412,30 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _shows(display) {
-        const rs = this.renderStatus;
-        if (!this._askedShownOn && !(rs && (rs[display] === 0 || rs[display] === 1))) {
-            return null;
+        if (this._outputWrites[display]) return this._outputWrites[display].on;
+        if (this._askedShownOn) return this._askedShownOn === 'both' || this._askedShownOn === display;
+        const status = this.renderStatus;
+        const saved = this._savedOutputs[display];
+        const on = saved === undefined ? (status && status[display]) : saved;
+        return on === 1 ? true : on === 0 ? false : null;
+    }
+
+    mapOutputSnapshot() {
+        return this._outputWrites.cluster || this._outputWrites.hud ? null : this.outputRevision;
+    }
+
+    noteMapSettings(settings) {
+        this._savedOutputs = {};
+        for (const display of ['cluster', 'hud']) {
+            if (settings && (settings[display] === 0 || settings[display] === 1)) this._savedOutputs[display] = settings[display];
         }
-        if (!this._askedShownOn) return rs[display] === 1;
-        return this._askedShownOn === 'both' || this._askedShownOn === display;
     }
 
     /* A choice goes to the render and is saved by patchd: both connected. */
     canChooseShownOn() {
-        return this.render.connected() && this.connectedPatch() && this.clusterOn() !== null && this.hudOn() !== null &&
+        const status = this.renderStatus;
+        return this.render.connected() && this.connectedPatch() && !!status && !!shownOnOf(status) &&
+            !this._outputWrites.cluster && !this._outputWrites.hud &&
             (!this._profileMapWrites || this._mapWriteTarget() !== null);
     }
 
@@ -417,17 +443,18 @@ class WazeClusterControl extends EventEmitter {
         if (typeof ownSettings === 'boolean') this._profileMapWrites = ownSettings;
     }
 
-    _withMapWrite(change) {
+    _withMapWrite(change, allowed = () => this.canChooseShownOn()) {
         if (!this._profileMapWrites) {
-            change({});
+            if (allowed()) change({});
             return;
         }
         const target = this._mapWriteTarget();
         if (!target) return;
         const run = async () => {
-            if (!this.canChooseShownOn()) return;
+            if (!allowed()) return;
             const confirmed = await this._confirmMapWrite(target);
-            if (!this.canChooseShownOn()) return;
+            const current = this._mapWriteTarget();
+            if (!allowed() || !current || current.profile !== target.profile || current.own !== target.own) return;
             if (confirmed) {
                 change(target);
             } else {
@@ -444,14 +471,70 @@ class WazeClusterControl extends EventEmitter {
         this._askedShownOn = null;
     }
 
+    canSetMapOutput(display, on) {
+        if (!['cluster', 'hud'].includes(display) || typeof on !== 'boolean' || this._outputWrites[display] ||
+            !this.connectedPatch() || (this._profileMapWrites && !this._mapWriteTarget())) return false;
+        if (!on) return true;
+        return this._shows(display) !== null && !this._renderBlocked(display);
+    }
+
+    _renderBusy() {
+        const status = this.renderStatus;
+        return !!(status && status.state === 'error' && status.reason === 'busy');
+    }
+
+    _renderBlocked(display) {
+        const status = this.renderStatus;
+        const phase = status && (display === 'cluster' ? status.state : status.hud_state);
+        return this._renderBusy() || phase === 'unsupported' || phase === 'disabled';
+    }
+
     setMapOutput(display, on) {
-        if (!['cluster', 'hud'].includes(display) || typeof on !== 'boolean' || !this.canChooseShownOn()) return;
+        const allowed = () => this.canSetMapOutput(display, on);
+        if (!allowed()) return;
         return this._withMapWrite((target) => {
-            if (this._shows(display) === on || (display === 'hud' && on && this.hudDisabled())) return;
-            const cluster = display === 'cluster' ? on : this.clusterOn();
-            const hud = display === 'hud' ? on : this.hudOn();
-            this._showOn(cluster && hud ? 'both' : cluster ? 'cluster' : hud ? 'hud' : 'off', target);
-        });
+            const live = this.renderStatus && this.renderStatus[display];
+            if (this._shows(display) === on && live === Number(on)) return;
+            this.outputRevision++;
+            this.mapSaveError = '';
+            this._outputWrites[display] = {
+                on, target,
+                timer: setTimeout(() => this._failOutputWrite(display), 3000)
+            };
+            this.patch.send(Object.assign({ cmd: display, on: Number(on) }, target));
+            this.emit('change');
+        }, allowed);
+    }
+
+    _clearOutputWrite(display) {
+        const write = this._outputWrites[display];
+        if (write) clearTimeout(write.timer);
+        delete this._outputWrites[display];
+        return write;
+    }
+
+    _failOutputWrite(display) {
+        if (!this._clearOutputWrite(display)) return;
+        this.mapSaveError = 'Сервис не подтвердил сохранение для следующего запуска';
+        this.emit('output-recheck');
+        this.emit('change');
+    }
+
+    /* The actual display state, independently of the stored output choice. */
+    mapOutputState(display) {
+        if (!['cluster', 'hud'].includes(display)) return 'unknown';
+        const on = this._shows(display);
+        const rs = this.renderStatus;
+        const phase = rs && (display === 'cluster' ? rs.state : rs.hud_state);
+        if (this.render.connected() && rs && rs[display] === 1 && phase === 'showing') return 'showing';
+        if (on === false) return 'off';
+        if (!this.render.connected() || !rs) return 'waiting-renderer';
+        if (this._renderBlocked(display)) return 'blocked';
+        if (on === null) return 'unknown';
+        if (phase === 'error' || phase === 'frozen') return phase;
+        if (!this._inEffect.carplay && !this._inEffect.androidAuto) return 'waiting-patch';
+        if (phase === 'starting' || rs[display] === 0) return 'starting';
+        return 'waiting-phone';
     }
 
     /* Shows the map on the cluster, the HUD, both or neither ('off': BMW's
@@ -470,7 +553,7 @@ class WazeClusterControl extends EventEmitter {
         this.mapSaveError = '';
         const want = { cluster: choice === 'cluster' || choice === 'both', hud: choice === 'hud' || choice === 'both' };
         const destinations = choice === 'hud' ? ['hud', 'cluster'] : ['cluster', 'hud'];
-        const changes = destinations.filter((display) => this._shows(display) !== want[display]);
+        const changes = destinations.filter((display) => this.renderStatus[display] !== Number(want[display]));
         // The renderer reports live outputs. Save the complete choice even when
         // those outputs already match, since patchd owns the next boot's settings.
         for (const display of destinations) {
@@ -1130,6 +1213,26 @@ class WazeClusterControl extends EventEmitter {
             this.emit('change');
         } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown)-reply$/.test(msg.ev)) {
             this.setProfileMapWrites(msg.own_settings);
+            const display = msg.ev.slice(0, -6);
+            if (display === 'cluster' || display === 'hud') {
+                const write = this._outputWrites[display];
+                if (msg.ok && (msg[display] === 0 || msg[display] === 1)) {
+                    this._clearOutputWrite(display);
+                    const current = this._mapWriteTarget();
+                    const sameProfile = !write || !this._profileMapWrites ||
+                        (current && current.profile === write.target.profile && current.own === write.target.own);
+                    if (sameProfile) {
+                        this._savedOutputs[display] = msg[display];
+                        if (write && this.render.connected() && !this._renderBusy()) {
+                            this.render.send({ cmd: display, on: String(msg[display]) });
+                        }
+                    }
+                    if (write) this.emit('output-recheck');
+                    this.emit('change');
+                } else if (!msg.ok) {
+                    this._clearOutputWrite(display);
+                }
+            }
             if (!msg.ok) {
                 if (msg.refused === 'profile') this.emit('profile-map-write-refused');
                 if (msg.refused === 'profile' && msg.settings && shownOnOf(msg.settings) && this.render.connected()) {
@@ -1154,6 +1257,7 @@ class WazeClusterControl extends EventEmitter {
         } else if (msg.ev === 'refused') {
             this._log.info(`patchd refused ${msg.cmd}: ${msg.reason}`);
             if (['cluster','hud','hud-size','hud-pos','hud-keep-shown'].includes(msg.cmd)) {
+                if (msg.cmd === 'cluster' || msg.cmd === 'hud') this._clearOutputWrite(msg.cmd);
                 this.mapSaveError = 'Сервис отклонил сохранение для следующего запуска';
                 this.emit('change');
             }
