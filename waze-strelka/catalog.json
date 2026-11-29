@@ -4,7 +4,7 @@
     {
       "id": "marku_kaluga_cameras",
       "kind": "app",
-      "version": "0.13.10",
+      "version": "0.13.11",
       "title": "Яндекс Стрелка",
       "description": "Независимое приложение для BMW ID7. Интерфейс «Маяк», карта камер, ограничения скорости, HUD и приборная панель.",
       "build": "unit",
@@ -19,12 +19,12 @@
         "ID7"
       ],
       "artifact": {
-        "name": "marku_kaluga_cameras@0.13.10.tgz",
-        "size": 919158,
-        "sha256": "e83ee7b0d82e7c0aac1430b921d1f7eaee5e3bb995fd19cf7b84000ccc2cf46b",
-        "url": "https://raw.githubusercontent.com/istt1899/x3/97778f7a6aa14a0dc68da306590478cc57d71770/marku_kaluga_cameras%400.13.10.tgz"
+        "name": "marku_kaluga_cameras@0.13.11.tgz",
+        "size": 919693,
+        "sha256": "7f36a8d3199af023ad61c74974a576fc33ee9dcfd9b697788ecd4957002c85c8",
+        "url": "https://raw.githubusercontent.com/istt1899/x3/00d6c27995edda5e339582d73e64fe4292d774b3/marku_kaluga_cameras%400.13.11.tgz"
       },
-      "icon": "https://raw.githubusercontent.com/istt1899/x3/97778f7a6aa14a0dc68da306590478cc57d71770/marku_kaluga_cameras%400.13.10.png",
+      "icon": "https://raw.githubusercontent.com/istt1899/x3/00d6c27995edda5e339582d73e64fe4292d774b3/marku_kaluga_cameras%400.13.11.png",
       "iconSha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
     },
     {
