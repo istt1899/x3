@@ -13,8 +13,10 @@ var ids=require('./fixtures/plehanova-suvorova.json').cameraIds;
 ids.concat([official.id]).forEach(function(id,index){
  var r=bundle.records.find(function(x){return x.id===id;}),g=guidance.createGuidance({zones:[],records:bundle.records});
  var time=Date.UTC(2026,10,7,12)+index*10000;
- // At each exact source position that record must be the nearest candidate.
- var alert=g.evaluate({lat:r.position.lat,lon:r.position.lon,timeMs:time,speedKmh:19,headingDeg:90,accuracyM:5},time,true);
+ // At the source position, use a heading along the road rather than across the verified optics.
+ var capture=describe(r).capture;
+ var heading=capture&&Number.isFinite(capture.facingDeg)?(capture.facingDeg+180)%360:90;
+ var alert=g.evaluate({lat:r.position.lat,lon:r.position.lon,timeMs:time,speedKmh:19,headingDeg:heading,accuracyM:5},time,true);
  assert(alert&&alert.id===id);assert.strictEqual(alert.roadConfirmed,false);assert.strictEqual(alert.limitKmh,null);
  var display=card.presentation(Object.assign({},alert,{speedKmh:95,overspeed:true}));
  assert.strictEqual(display.limit,60,id);assert.strictEqual(display.limitScope,'camera');assert.strictEqual(alert.limitReference.valueKmh,60);assert.strictEqual(display.overspeed,false);

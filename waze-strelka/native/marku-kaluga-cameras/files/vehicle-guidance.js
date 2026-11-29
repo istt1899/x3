@@ -269,7 +269,15 @@ function createGuidance(data) {
         return view;
     }
     let prior = {}, priorNearby = {}, active = null, anchor = null, closest = null, heading = null, lastTime = null, lastSource = null, settingsKey = null;
-    let enabledIds = null;
+    let enabledIds = null, priorAccurate = false, next = null;
+    function siteId(item) {
+        const context = byId[item.id].officialSiteContext;
+        return context && context.scope === 'enforcement-location' && context.sourceRecordId || item.id;
+    }
+    function follows(item, primary) {
+        return item.way === primary.way && item.sign === primary.sign &&
+            siteId(item) !== siteId(primary) && item.distanceM > primary.distanceM + 0.000001;
+    }
     function recordEnabled(record) {
         return !!record && (!enabledIds || enabledIds.has(record.id));
     }
@@ -297,7 +305,7 @@ function createGuidance(data) {
     }
     function clear(reason, f, restart, gpsReason) {
         const previous = active;
-        prior = {}; priorNearby = {}; active = anchor = closest = heading = null;
+        prior = {}; priorNearby = {}; priorAccurate = false; next = active = anchor = closest = heading = null;
         pendingExit = null; nearbyGrowth = 0; activeSinceMs = null;
         if (restart) { lastTime = lastSource = null; settingsKey = null; passed = {}; passedRoad = {}; lastTransition = lastClear = null; nearbyGrowth = 0; activeSinceMs = null; }
         state = { mode: 'none', reason, zoneCount: zones.length, cameraCount: records.length };
@@ -317,7 +325,7 @@ function createGuidance(data) {
         }
         const prefs = preferences.normalize(rawPreferences), signature = JSON.stringify(prefs);
         const changedSettings = settingsKey !== null && signature !== settingsKey;
-        if (changedSettings) { prior = {}; priorNearby = {}; nearbyGrowth = 0; }
+        if (changedSettings) { prior = {}; priorNearby = {}; priorAccurate = false; next = null; nearbyGrowth = 0; }
         if (settingsKey !== signature) {
             enabledIds = Object.keys(prefs.cameraTypes).every(type => prefs.cameraTypes[type]) ? null :
                 new Set(records.filter(record => preferences.matches(record, prefs)).map(record => record.id));
@@ -330,6 +338,7 @@ function createGuidance(data) {
             if (active && active.distanceM > prefs.warningDistanceM + 0.000001) return clear('OUT_OF_RANGE', f);
             const replay = f.timeMs < lastTime || distance(f, lastSource) > jitter(f);
             if (replay && active && lastTime <= now + 500 && now - lastTime <= 3000) {
+                priorAccurate = false; next = null;
                 state = Object.assign({}, state, { holdReason: 'GPS_REPLAY', observedAtMs: now });
             } else if (replay) return clear('GPS_REPLAY', f);
             return active;
@@ -371,14 +380,15 @@ function createGuidance(data) {
             if (course === null) return 'COURSE_UNKNOWN';
             if (d > range + 0.000001) return 'OUT_OF_RANGE';
             if (r.providerId === 'speedcamonline' && !speedcam.matchApproach(r, f, course, false)) return 'DIRECTION';
-            if (d <= NEARBY_AT_CAMERA_M) return null;
-            const dx = longitudeDelta(r.position.lon, f.lon) * Math.cos(f.lat * Math.PI / 180), dy = r.position.lat - f.lat;
-            const delta = diff(angle(dx, dy), course);
-            if (delta > NEARBY_BEHIND_DEG) return 'BEHIND';
-            if (delta > NEARBY_AHEAD_MAX_DEG) return 'OFF_COURSE';
-            if (d * Math.sin(delta * Math.PI / 180) > NEARBY_ADMISSION_LATERAL_M) return 'OFF_ROUTE';
-            // 0.8.7: warn from either side; a camera verified to look across
-            // the road (not at our stream) is rejected as DIRECTION.
+            // Near the device, point bearing is noisy. The verified optical
+            // direction is independent of the bearing from the car to the point.
+            if (d > NEARBY_AT_CAMERA_M) {
+                const dx = longitudeDelta(r.position.lon, f.lon) * Math.cos(f.lat * Math.PI / 180), dy = r.position.lat - f.lat;
+                const delta = diff(angle(dx, dy), course);
+                if (delta > NEARBY_BEHIND_DEG) return 'BEHIND';
+                if (delta > NEARBY_AHEAD_MAX_DEG) return 'OFF_COURSE';
+                if (d * Math.sin(delta * Math.PI / 180) > NEARBY_ADMISSION_LATERAL_M) return 'OFF_ROUTE';
+            }
             const { capture, cameraFacing } = describeCamera(r);
             if (capture && capture.verified === true &&
                 captureData.classify(capture, course, cameraFacing) === 'cross') return 'DIRECTION';
@@ -440,6 +450,18 @@ function createGuidance(data) {
             const traversal = key(next);
             return !passedRoad[traversal] && approaches(prior[traversal], next, f, dt);
         }) : [];
+        const secondaryCandidates = priorAccurate ? confirmed : [];
+        // Retest the separately confirmed next camera even inside the normal
+        // 8 m entry floor. A zero distance can also mean we have passed it.
+        let trackedNext = null;
+        if (next && canAdmit && dt <= 3 && recordEnabled(byId[next.id])) {
+            if (selected && selected.stopped) trackedNext = next;
+            else if (trackingMoving && (!clearReason || clearReason === 'CAMERA_PASSED')) {
+                const item = candidate(zoneById[next.id], f, range, null, next);
+                if (item && item.distanceM > 0.000001 && plausible(next, item, f, dt) &&
+                    item.distanceM <= next.distanceM + jitter(f)) trackedNext = item;
+            }
+        }
         // A reviewed official location can be upgraded to its verified OSM
         // approach. Distinct cameras remain locked to their own warnings.
         const upgrade = previous && !previous.roadConfirmed && confirmed.find(next => {
@@ -447,7 +469,8 @@ function createGuidance(data) {
             return next.id === previous.id || context && context.scope === 'enforcement-location' &&
                 context.sourceRecordId === previous.id;
         });
-        const nextRoad = upgrade || confirmed[0] || null;
+        const followingPassedCamera = clearReason === 'CAMERA_PASSED' && trackedNext;
+        const nextRoad = upgrade || followingPassedCamera || confirmed[0] || null;
         if (nextRoad && (!previous || clearReason || upgrade) && !selected) {
             selected = nextRoad; retained = false; state.approachSamples = 2;
         } else if (!selected && roadCandidates.length) state.approachSamples = fresh && prior[key(roadCandidates[0])] ? 2 : 1;
@@ -562,6 +585,8 @@ function createGuidance(data) {
             const confirms = reason !== 'POSITION_JUMP' && last && f.timeMs - last.timeMs <= 3000 &&
                 reachable(last, f) && confirmedProgress;
             if (!immediate && !confirms) {
+                next = reason === 'CAMERA_PASSED' ? trackedNext : null;
+                priorAccurate = canAdmit;
                 if (fresh) {
                     pendingExit = { reason, fix: f, pastCamera };
                     if (!whyJump) {
@@ -593,6 +618,7 @@ function createGuidance(data) {
         }
         if (fresh) pendingExit = null;
         if (fresh) {
+            priorAccurate = canAdmit;
             prior = {}; roadCandidates.forEach(item => { prior[key(item)] = item; });
             // A later return outside the approach range permits a new visit.
             Object.keys(passed).forEach(id => {
@@ -603,6 +629,9 @@ function createGuidance(data) {
             });
             priorNearby = {}; nearbyCandidates.forEach(item => { priorNearby[item.id] = item; });
         }
+        next = selected && selected.roadConfirmed ?
+            trackedNext && follows(trackedNext, selected) ? trackedNext :
+                secondaryCandidates.find(item => follows(item, selected)) || null : null;
         active = selected ? Object.assign({}, describeCamera(byId[selected.id]), selected) : null;
         if (active && (!previous || previous.id !== active.id || mode(previous) !== mode(active))) activeSinceMs = f.timeMs;
         if (!active) activeSinceMs = null;
@@ -642,6 +671,7 @@ function createGuidance(data) {
         }
         transition(previous, clearReason || state.reason, f);
         return active;
-    }, reset: () => clear('RESET', null, true), diagnostic: () => Object.assign({}, state), atlasMap, count: zones.length };
+    }, reset: () => clear('RESET', null, true), diagnostic: () => Object.assign({}, state),
+    nextAlert: () => next ? { id: next.id, distanceM: next.distanceM } : null, atlasMap, count: zones.length };
 }
 module.exports = { createGuidance, validPosition, longitudeDelta, insertNearest };

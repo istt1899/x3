@@ -63,6 +63,14 @@ function checkId(value, id, message) { assert(value && value.id === id, message 
     const cross = mk('N');
     assert.strictEqual(at(cross), null, 'A verified camera looking across the road does not warn');
     assert.strictEqual(cross.diagnostic().nearestReject, 'DIRECTION');
+    for (const metres of [16, 15, 10, 0]) {
+        const nearCross = mk('N');
+        assert.strictEqual(step(nearCross, -metres, 1000), null, 'A verified transverse camera stays quiet at ' + metres + ' m');
+        assert.strictEqual(nearCross.diagnostic().nearestReject, 'DIRECTION');
+        checkId(step(mk('E'), -metres, 1000), 'osm:node:10701120297');
+        checkId(step(mk('W'), -metres, 1000), 'osm:node:10701120297');
+        checkId(step(mk(''), -metres, 1000), 'osm:node:10701120297');
+    }
     const inferred = engine.createGuidance({ zones: [], records: [record('inferred', 0, 0, ['speed'],
         { capture: { source: 'osm-relation', verified: false, side: 'unknown', facingDeg: 0 } })], nearby: true });
     assert.strictEqual(checkId(at(inferred), 'inferred').roadConfirmed, false,

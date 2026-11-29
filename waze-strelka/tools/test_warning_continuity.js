@@ -180,6 +180,50 @@ checkId(step(nextCamera, 5, 5000), 'a');
 const handed = checkId(step(nextCamera, 10, 6000), 'b');
 assert.strictEqual(handed.way, 'road-b'); assert.deepStrictEqual(handed.controls, ['redlight']);
 assert.strictEqual(nextCamera.diagnostic().transition.reason, 'SWITCHED');
+function closePair(options = {}) {
+    const way = { id: 'road-shared', dir: 1, cam: 1, pts: [[-1600, 0], [0, 0], [300, 0]] };
+    const a = zone('a', 0, [way]), b = zone('b', 15, [Object.assign({}, way, { id: options.otherRoad ? 'road-other' : way.id })]);
+    const recordB = record('b', 15, 0, ['redlight']);
+    if (options.alias) recordB.officialSiteContext = { scope: 'enforcement-location', sourceRecordId: 'a' };
+    return create({ zones: [a, b], records: [record('a'), recordB] });
+}
+function checkNext(g, distance) {
+    const actual = g.nextAlert();
+    assert.strictEqual(actual && actual.id, distance === null ? null : 'b');
+    assert.strictEqual(actual && Math.round(actual.distanceM), distance);
+}
+const close = closePair();
+step(close, -60, 1000); checkNext(close, null);
+checkId(step(close, -40, 2000), 'a'); checkNext(close, 55);
+checkId(close.evaluate(fix(-40, 2000), 2100, true), 'a'); checkNext(close, 55);
+checkId(step(close, -20, 3000), 'a'); checkNext(close, 35);
+checkId(step(close, 0, 4000), 'a'); checkNext(close, 15);
+checkId(step(close, 5, 5000), 'a'); checkNext(close, 10);
+checkId(close.evaluate(fix(5, 5000), 5100, true), 'a'); checkNext(close, 10);
+checkId(step(close, 10, 6000), 'b'); checkNext(close, null);
+assert.strictEqual(close.diagnostic().lastClear.reason, 'CAMERA_PASSED');
+
+const overtaken = closePair();
+step(overtaken, -40, 1000); checkId(step(overtaken, -20, 2000), 'a');
+checkId(step(overtaken, 5, 3000), 'a'); checkNext(overtaken, 10);
+assert.strictEqual(step(overtaken, 20, 4000), null, 'A confirmed secondary behind the car cannot become primary');
+checkNext(overtaken, null);
+for (const options of [{ alias: true }, { otherRoad: true }]) {
+    const excluded = closePair(options);
+    step(excluded, -60, 1000); checkId(step(excluded, -40, 2000), 'a');
+    checkNext(excluded, null);
+}
+const quality = closePair();
+step(quality, -60, 1000); checkId(step(quality, -40, 2000), 'a');
+checkId(step(quality, -20, 3000, null, {accuracyM: 20}), 'a'); checkNext(quality, null);
+checkId(step(quality, -15, 4000), 'a'); checkNext(quality, null);
+checkId(step(quality, -10, 5000), 'a'); checkNext(quality, 25);
+checkId(step(quality, -10, 6000, null, {speedKmh: 0, headingDeg: null}), 'a'); checkNext(quality, 25);
+checkId(step(quality, -11, 7000, null, {headingDeg: 270}), 'a'); checkNext(quality, null);
+const filteredNext = closePair();
+step(filteredNext, -60, 1000); checkId(step(filteredNext, -40, 2000), 'a'); checkNext(filteredNext, 55);
+checkId(filteredNext.evaluate(fix(-40, 2000), 2100, true, {cameraTypes: {redlight: false}}), 'a'); checkNext(filteredNext, null);
+
 const passFallback = admitted({nearby: true}); step(passFallback, -480, 3000);
 // Use plausible, continuous approach fixes rather than a jump to the camera.
 for (let x = -460, t = 4000; x <= 0; x += 20, t += 1000) step(passFallback, x, t);

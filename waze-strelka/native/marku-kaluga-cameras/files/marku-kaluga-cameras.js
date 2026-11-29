@@ -112,7 +112,7 @@ function start(options) {
   var settingsPath = path.join(dataDir, 'settings.json'), settings;
   try { settings = readSettings(settingsPath); }
   catch (e) { storageError = e.message; settings = { enabled: true, outputs: { cluster: false, hud: false }, hudOpacityPct: 100, cardLayout: cardLayout.defaultLayouts(), cardComposition: cardComposition.normalize(), alertPreferences: alertPreferences.normalize(), overspeedPreferences: warningPolicy.normalize() }; }
-  var state = { serviceVersion: '0.13.5', enabled: settings.enabled, outputs: settings.outputs, hudOpacityPct: settings.hudOpacityPct,
+  var state = { serviceVersion: '0.13.6', enabled: settings.enabled, outputs: settings.outputs, hudOpacityPct: settings.hudOpacityPct,
     cardLayout: settings.cardLayout, centerCameraScalePct: settings.centerCameraScalePct || null,
     layoutPreview: null, layoutPreviewResult: null, layoutPreviewTrace: [], atlasSamplesRevision: 0,
     cardComposition: settings.cardComposition,
@@ -123,7 +123,7 @@ function start(options) {
     street: { name: null, source: 'BMW', state: 'unavailable', reason: 'Название улицы BMW ещё не получено', observedAtMs: null },
     audio: { available: false, reason: 'Безопасный звуковой канал BMW не подтверждён' },
     commandResult: null, actions: {}, databaseUpdate: { phase: 'idle', busy: false }, nearestCandidates: [],
-    atlasMap: { origin: null, roads: [], camera: null },
+    nextAlert: null, atlasMap: { origin: null, roads: [], camera: null },
     hudDimming: 'unavailable', capabilities: { outputs: false, update: false, hudOpacity: false, displayTest: false, layoutPreview: false, cardComposition: true, vehicleSpeedTest: true, alertPreferences: true, overspeedPreferences: true, gpsReset: false },
     rendererDetails: {}, displayTest: { active: false, pinned: false, target: null, calibration: false, untilMs: 0 },
     gps: 'Ожидание моста GPS BMW', gpsFix: null, gpsMotion: { state:'unknown', conflict:false, roadMismatch:false, sources:[] }, clock: clockSnapshot(Date.now(), null),
@@ -210,6 +210,7 @@ function start(options) {
     state.gpsReset = Object.assign({phase:'waiting-new-fix',generation:state.gpsReset.generation+1,afterUtc:now+500},epoch||{});
     lastGoodFix = null;
     state.alert = null;
+    state.nextAlert = null;
     state.atlasMap = { origin: null, roads: [], camera: null };
     if (state.displayTest.active || previewRequest) stopDisplayTest('GPS_RESET');
     closeLayoutPreview('GPS_RESET', 'Сброс данных GPS');
@@ -687,6 +688,9 @@ function start(options) {
     });
     state.observedAtMs = now;
     state.alert = alert ? Object.assign({}, alert, { gpsHeld: holding || (guidanceHeld && state.guidance.holdReason === 'GPS_REPLAY'), filterMatched: true, limit: alert.limitKmh, distance: Math.round(Number.isFinite(alert.displayDistanceM) ? alert.displayDistanceM : alert.distanceM), stage: alert.stage || (alert.roadConfirmed ? 'approach' : 'nearby') }) : null;
+    state.nextAlert = alert && alert.roadConfirmed && typeof guidance.nextAlert === 'function' && !holding && goodPosition && !roadBlocked &&
+      !Number.isFinite(fix.extrapolatedMs) && (!guidanceHeld || state.guidance.holdReason === 'CAMERA_PASSED') ?
+      guidance.nextAlert() : null;
     if (state.alert) state.alert.displayLimit = require('./display-limit').select(state.alert);
     state.speedWarning = warningPolicy.evaluate(state.alert,warningFix,now,settings.overspeedPreferences);
     if(roadBlocked)state.speedWarning.reason=motion.conflict?'MOTION_CONFLICT':'MOTION_EPOCH_MISMATCH';

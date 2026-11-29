@@ -83,6 +83,7 @@ function drawHome(c, v, focus) {
     if (hasDistance) scene.centralDistance(c, v, x + 44, 258, 86, 565, p.ink);
     else label(c, phase, x + 44, 258, 44, p.ink, true, 565);
     if (v.active) label(c, scene.faces[v.side], x + 49, 311, 25, p.text);
+    if (v.nextCamera) label(c, v.nextCamera, x + 49, 365, 25, p.dim, false, 555);
     drawButton(c, editButton, focus);
 
     const statuses = [
@@ -111,6 +112,7 @@ function drawSummary(c, v) {
     label(c, scene.phases[v.phase] || 'Поездка', 28, 54, 40, p.text, true, 490);
     label(c, v.street || v.region || 'Маяк', 28, 101, 28, p.dim, false, 490);
     label(c, v.active ? scene.faces[v.side] : v.text.tripCameraStatus, 28, 170, 29, p.text, false, 485);
+    if (v.nextCamera) label(c, v.nextCamera, 28, 194, 20, p.dim, false, 485);
     const metrics = [
         ['До камеры', scene.distance(v.distance)],
         ['Лимит', v.limit === null ? '—' : v.limit + ' км/ч'],

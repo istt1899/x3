@@ -11,17 +11,25 @@ var record={id:'prefs-camera',position:{lat:54,lon:36},type:'speed',controls:['s
 var zone={id:record.id,lat:54,lon:36,travel:[90],limit:60,roads:[{id:1,dir:0,cam:1,pts:[[-1500,0],[0,0],[200,0]]}]};
 function pause(){return new Promise(function(resolve){setTimeout(resolve,10);});}
 async function until(fn){for(var i=0;i<300;i++){if(fn())return;await pause();}throw Error('Timed out waiting for preferences IPC');}
-async function start(dir){
+async function start(dir, paired){
  var gps=new EventEmitter();gps.fix=fix(-1100);gps.current=function(){return gps.fix;};gps.start=gps.close=function(){};
- var guidance=engine.createGuidance({zones:[zone],records:[record],nearby:false}),seen;
+ var nextRecord=Object.assign({},record,{id:'next-camera',position:{lat:fix(15).lat,lon:fix(15).lon},type:'redlight',controls:['redlight']});
+ var nextZone=Object.assign({},zone,{id:nextRecord.id,lon:nextRecord.position.lon});
+ var guidance=engine.createGuidance({zones:paired?[zone,nextZone]:[zone],records:paired?[record,nextRecord]:[record],nearby:false}),seen;
  var endpoint=process.platform==='win32'?'\\\\.\\pipe\\strelka-prefs-'+process.pid+'-'+(++sequence):path.join(dir,'ctl.sock');
  var app;await new Promise(function(resolve,reject){app=service.start({dataDir:dir,socket:endpoint,gps:gps,
-  guidance:{evaluate:function(f,now,enabled,preferences){seen=preferences;return guidance.evaluate(f,now,enabled,preferences);},diagnostic:function(){return guidance.diagnostic();}},
+  guidance:{evaluate:function(f,now,enabled,preferences){seen=preferences;return guidance.evaluate(f,now,enabled,preferences);},diagnostic:function(){return guidance.diagnostic();},nextAlert:guidance.nextAlert},
   display:{update:function(a){lastOutput=a;},status:function(){return'ready';},diagnostics:function(){return{connection:'ready'};},close:function(){}},
   dimmer:{update:function(){},status:function(){return'off';},close:function(){}},
   storeFactory:function(options){return{current:function(){return options.initial;},status:function(){return{phase:'idle'};},close:function(){}};},
   onListening:resolve,onError:reject});});apps.push(app);
  return{app:app,endpoint:endpoint,seen:function(){return seen;},step:function(x){clock+=1000;gps.fix=fix(x);app.tick();return app.state().alert;}};
+}
+async function connect(endpoint){
+ var client=net.connect(endpoint),buffer='',replies=[];sockets.push(client);client.setEncoding('utf8');client.on('error',function(){});
+ client.on('data',function(bytes){buffer+=bytes;var at;while((at=buffer.indexOf('\n'))>=0){replies.push(JSON.parse(buffer.slice(0,at)));buffer=buffer.slice(at+1);}});
+ await until(function(){return replies.length>0;});
+ return {client:client,replies:replies};
 }
 function cleanup(dir){assert(dir.indexOf(root)===0);fs.readdirSync(dir).forEach(function(name){var f=path.join(dir,name),s=fs.lstatSync(f);if(s.isDirectory()&&!s.isSymbolicLink())cleanup(f);else fs.unlinkSync(f);});fs.rmdirSync(dir);}
 async function main(){
@@ -48,9 +56,7 @@ async function main(){
  assert.strictEqual(app.state().alertPreferences.cameraTypes.belt,false);assert.strictEqual(app.state().alertPreferences.warningDistanceM,900);
  app.command({cmd:'alert-preferences',warningDistanceM:50});assert.strictEqual(app.state().alert,null);
  assert.strictEqual(run.step(-75),null);run.step(-40);assert(run.step(-20));assert(run.step(5));assert.strictEqual(run.step(20),null,'The camera is removed after passing');
- var client=net.connect(run.endpoint),buffer='',replies=[];sockets.push(client);client.setEncoding('utf8');client.on('error',function(){});
- client.on('data',function(bytes){buffer+=bytes;var at;while((at=buffer.indexOf('\n'))>=0){replies.push(JSON.parse(buffer.slice(0,at)));buffer=buffer.slice(at+1);}});
- await until(function(){return replies.length>0;});
+ var connection=await connect(run.endpoint),client=connection.client,replies=connection.replies;
  client.write(JSON.stringify({cmd:'alert-preferences',requestId:'prefs-real-ipc',warningDistanceM:950,cameraTypes:{phone:false}})+'\n');
  await until(function(){return replies.some(function(r){var c=r.state&&r.state.commandResult;return c&&c.requestId==='prefs-real-ipc'&&c.phase==='finished';});});
  assert.strictEqual(app.state().alertPreferences.warningDistanceM,950);assert.strictEqual(app.state().alertPreferences.cameraTypes.phone,false);
@@ -61,10 +67,26 @@ async function main(){
  assert.strictEqual(fs.readFileSync(path.join(dir,'settings.json'),'utf8'),stored,'Write failure retains the persisted settings');
  fs.rmdirSync(path.join(dir,'settings.json.tmp'));
  client.destroy();app.close();
- var restarted=await start(dir),restored=restarted.app.state();
+ var restarted=await start(dir,true),restored=restarted.app.state();
  assert.strictEqual(restored.alertPreferences.warningDistanceM,950);assert.strictEqual(restored.alertPreferences.cameraTypes.belt,false);assert.strictEqual(restored.alertPreferences.cameraTypes.phone,false);
  assert.strictEqual(restored.hudOpacityPct,25);assert.deepStrictEqual(restored.outputs,{cluster:true,hud:true});
  assert.deepStrictEqual(restored.cardLayout,customLayouts);
+ var pair=await connect(restarted.endpoint), lead;
+ restarted.step(-60);lead=restarted.step(-40);
+ assert.strictEqual(lead.id,record.id);
+ assert.strictEqual(lastOutput.id,record.id,'Instrument/HUD renderer receives only the primary alert');
+ assert.strictEqual(Object.prototype.hasOwnProperty.call(lastOutput,'nextAlert'),false);
+ await until(function(){return pair.replies.some(function(row){
+  return row.state&&row.state.alert&&row.state.alert.id===record.id&&row.state.nextAlert&&
+   row.state.nextAlert.id==='next-camera'&&Math.round(row.state.nextAlert.distanceM)===55&&
+   Buffer.byteLength(JSON.stringify(row),'utf8')<128*1024;
+ });});
+ [-20,0,5].forEach(function(x){assert.strictEqual(restarted.step(x).id,record.id);});
+ assert.strictEqual(restarted.step(10).id,'next-camera');
+ assert.strictEqual(lastOutput.id,'next-camera');
+ await until(function(){return pair.replies.some(function(row){
+  return row.state&&row.state.alert&&row.state.alert.id==='next-camera'&&row.state.nextAlert===null;
+ });});
  console.log('PASS real preferences IPC, old-settings migration, exact ACK, distance/type application on same GPS timestamp, mixed controls, pass withdrawal, invalid atomic patches, unrelated settings, temporary-write feedback and restart persistence');
 }
 main().catch(function(error){console.error(error.stack);process.exitCode=1;}).then(function(){sockets.forEach(function(s){s.destroy();});apps.forEach(function(a){a.close();});Date.now=originalNow;cleanup(root);});

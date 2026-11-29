@@ -7,12 +7,13 @@ var policy=require('./warning-policy');
 function prefsOf(a,b){
  if(a&&typeof a==='object'&&!Array.isArray(a))
   return {on:!!a.soundEnabled,threshold:Number.isInteger(a.soundOffsetKmh)&&a.soundOffsetKmh>=0&&a.soundOffsetKmh<=30?a.soundOffsetKmh:20,
+      distanceM:policy.normalize(a).soundDistanceM,
       repeatSec:[0,3,5,10].indexOf(a.soundRepeatSec)>=0?a.soundRepeatSec:5,appear:!!a.soundOnCameraAppear};
- return {on:!!a,threshold:Number.isInteger(b)&&b>=0&&b<=30?b:20,repeatSec:0,appear:false};
+ return {on:!!a,threshold:Number.isInteger(b)&&b>=0&&b<=30?b:20,distanceM:policy.DEFAULTS.soundDistanceM,repeatSec:0,appear:false};
 }
 function createAudio(adapter,options){
  adapter=adapter&&typeof adapter.play==='function'?adapter:null; options=options||{};
- var timeoutMs=options.timeoutMs||1500,enabled=false,threshold=0,repeatSec=5,appear=false,closed=false,generation=0,flight=null,records=Object.create(null),lastNow=null,admittedKey=null,seq=0,lastAppearId=null,globalLast=null,suspended=false;
+ var timeoutMs=options.timeoutMs||1500,enabled=false,threshold=0,distanceM=policy.DEFAULTS.soundDistanceM,repeatSec=5,appear=false,closed=false,generation=0,flight=null,records=Object.create(null),lastNow=null,admittedKey=null,seq=0,lastAppearId=null,globalLast=null,suspended=false;
  // A remote (vehicle) channel is honest only after a confirmed playback;
  // an in-process adapter is a test stub and starts ready.
  var remote=!!options.remote,confirmed=!!adapter&&!remote;
@@ -57,9 +58,16 @@ function createAudio(adapter,options){
   configure:function(a,b){
    var p=prefsOf(a,b);
    if(typeof (a&&typeof a==='object'?a.soundEnabled:a)!=='boolean'&&typeof a!=='object')throw new Error('Некорректные настройки звука');
-   if(enabled===p.on&&threshold===p.threshold&&repeatSec===p.repeatSec&&appear===p.appear)return;
+   if(enabled===p.on&&threshold===p.threshold&&repeatSec===p.repeatSec&&appear===p.appear){
+    if(distanceM!==p.distanceM){
+     distanceM=p.distanceM;
+     // Recheck overspeed admission on the next fix. The appearance gong is independent.
+     admittedKey=null;
+    }
+    return;
+   }
    generation++;
-   enabled=p.on;threshold=p.threshold;repeatSec=p.repeatSec;appear=p.appear;
+   enabled=p.on;threshold=p.threshold;distanceM=p.distanceM;repeatSec=p.repeatSec;appear=p.appear;
    if(!enabled)admittedKey=null;
    state.enabled=enabled;state.thresholdKmh=threshold;state.repeatSec=repeatSec;state.appearSound=appear;
    if(flight&&enabled) {state.phase='outcome-unknown';state.reason='Предыдущий звуковой запрос ещё не завершён';}
@@ -76,10 +84,10 @@ function createAudio(adapter,options){
    record.lastSeen=now;
    var appearId=alert.displayId||alert.id;
    if(suspended){admittedKey=null;lastAppearId=appearId;return;}
-   var decision=policy.evaluate(alert,fix,now,{soundOffsetKmh:threshold});
+   var decision=policy.evaluate(alert,fix,now,{soundOffsetKmh:threshold,soundDistanceM:distanceM});
    admittedKey=enabled&&decision.soundExceeded?key:null;
    // Optional short signal when a camera appears, regardless of overspeed.
-   if(appear&&lastAppearId!==appearId){lastAppearId=appearId;if(enabled&&adapter&&!closed&&!flight){globalLast=now;play(false,'appear',now,alert.id,null).catch(function(){});}}
+   if(appear&&lastAppearId!==appearId){lastAppearId=appearId;if(enabled&&adapter&&!closed&&!flight){globalLast=now;play(false,'appear',now,appearId,null).catch(function(){});}}
    // Hysteresis: the latch drops only 3 km/h below the boundary.
    if(record.latched&&(!Number.isFinite(decision.soundBoundaryKmh)||!fix||!Number.isFinite(fix.speedKmh)||fix.speedKmh<=decision.soundBoundaryKmh-3)){
     record.latched=false;record.success=false;record.attempts=0;record.lastAttempt=null;record.rearmed=true;

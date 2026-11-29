@@ -52,14 +52,20 @@ assert.strictEqual(policy.evaluate(alert('in', { distanceM: 150 }), fix(now, 90)
     queue[2].resolve({ played: true }); await wait(1);
     // Appearance signal: enabling it rings once when a new camera appears,
     // regardless of overspeed.
-    a.configure({ soundEnabled: true, soundOffsetKmh: 20, soundRepeatSec: 3, soundOnCameraAppear: true });
-    a.update(alert('B', { limitKmh: 60 }), fix(now + 4000, 40), now + 4000); await wait(1);
-    assert.strictEqual(calls.length, 4, 'a new camera appearance rings once by setting');
+    const appearanceSettings = { soundEnabled: true, soundOffsetKmh: 20, soundRepeatSec: 3, soundOnCameraAppear: true };
+    a.configure(Object.assign({ soundDistanceM: 200 }, appearanceSettings));
+    const alias = alert('B-source', { displayId: 'B', distanceM: 800 });
+    a.update(alias, fix(now + 4000, 40), now + 4000);
+    a.configure(Object.assign({ soundDistanceM: 600 }, appearanceSettings));
+    await wait(1);
+    assert.strictEqual(calls.length, 4, 'a new display alias rings once outside the overspeed sound distance');
     assert.strictEqual(calls[3].kind, 'appear');
     queue[3].resolve({ played: true }); await wait(1);
-    a.update(alert('B', { limitKmh: 60 }), null, now + 4250, true); await wait(1);
-    a.update(alert('B', { limitKmh: 60 }), fix(now + 4500, 40), now + 4500); await wait(1);
-    assert.strictEqual(calls.length, 4, 'resuming the same alert after a display hold is silent');
+    a.update(alias, null, now + 4250, true); await wait(1);
+    const promoted = alert('B-road', { displayId: 'B' });
+    a.update(promoted, fix(now + 4500, 40), now + 4500); await wait(1);
+    a.update(promoted, fix(now + 18500, 40), now + 18500); await wait(1);
+    assert.strictEqual(calls.length, 4, 'the same display ID stays silent after a hold and road promotion');
     a.close();
     // Unknown limit through the scheduler: no ring.
     const silent = [];
@@ -68,5 +74,56 @@ assert.strictEqual(policy.evaluate(alert('in', { distanceM: 150 }), fix(now, 90)
     b.update(alert('U', { limitKmh: null }), fix(now, 90), now); await wait(1);
     assert.strictEqual(silent.length, 0, 'unknown limit stays silent end to end');
     b.close();
-    console.log('PASS overspeed sound: 60/+20 rings at 90 not at 75, nearby reference limit, control distance, 3 s repeat, 3 km/h hysteresis, appear signal, unknown limit silent; policy + scheduler');
+
+    // Each case has a fresh scheduler so global quarantine cannot mask the boundary.
+    for (const row of [
+        { name: '200 m boundary', distance: 200, range: 200, rings: true },
+        { name: 'past 200 m', distance: 201, range: 200, rings: false },
+        { name: '600 m with reference limit', distance: 600, range: 600, nearby: true, rings: true },
+        { name: 'past 600 m', distance: 601, range: 600, rings: false },
+        { name: 'unknown limit within 600 m', distance: 200, range: 600, unknown: true, rings: false },
+        { name: 'default 400 m boundary', distance: 400, rings: true },
+        { name: 'past default 400 m', distance: 401, rings: false },
+        { name: 'invalid range uses default', distance: 401, range: 225, rings: false },
+        { name: 'legacy boolean uses default', distance: 400, legacy: true, rings: true },
+        { name: 'disabled sound inside range', distance: 200, range: 600, disabled: true, rings: false }
+    ]) {
+        const sounds = [];
+        const audio = createAudio({ play: request => { sounds.push(request.kind); return { played: true }; } });
+        if (row.legacy) audio.configure(true, 20);
+        else audio.configure({ soundEnabled: !row.disabled, soundDistanceM: row.range });
+        const active = alert('distance', { distanceM: row.distance });
+        if (row.nearby) Object.assign(active, nearby, { distanceM: row.distance });
+        if (row.unknown) active.limitKmh = null;
+        audio.update(active, fix(now, 90), now); await wait(1);
+        assert.deepStrictEqual(sounds, row.rings ? ['overspeed'] : [], row.name);
+        audio.close();
+    }
+
+    const liveSounds = [];
+    const live = createAudio({ play: request => { liveSounds.push(request.kind); return { played: true }; } });
+    const far = alert('far', { distanceM: 450 });
+    for (const step of [
+        { range: 200, offset: 0, count: 0 },
+        { range: 600, offset: 1000, count: 1 },
+        { range: 200, offset: 6000, count: 1 },
+        { range: 600, offset: 7000, count: 2 }
+    ]) {
+        live.configure({ soundEnabled: true, soundDistanceM: step.range });
+        const t = now + step.offset;
+        live.update(far, fix(t, 90), t); await wait(1);
+        assert.strictEqual(liveSounds.length, step.count, 'updated sound distance applies to the current camera');
+    }
+    live.close();
+
+    const cancelled = [];
+    const pending = createAudio({ play: request => { cancelled.push(request.kind); return { played: true }; } });
+    pending.configure({ soundEnabled: true, soundDistanceM: 600 });
+    pending.update(far, fix(now, 90), now);
+    assert.strictEqual(pending.status().pending, true, 'the wider range admitted a pending sound');
+    pending.configure({ soundEnabled: true, soundDistanceM: 200 });
+    pending.update(far, fix(now + 1, 90), now + 1); await wait(1);
+    assert.deepStrictEqual(cancelled, [], 'a range-only update cancels an overspeed request before adapter dispatch');
+    pending.close();
+    console.log('PASS overspeed sound: 60/+20 rings at 90 not at 75, nearby reference limit, control distance and live changes, 3 s repeat, 3 km/h hysteresis, aliased appearance signal, unknown limit silent; policy + scheduler');
 })().catch(e => { console.error(e.stack); process.exitCode = 1; });

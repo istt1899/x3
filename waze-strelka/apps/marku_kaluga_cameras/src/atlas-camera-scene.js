@@ -25,6 +25,16 @@ function confirmedDirection(alert) {
 function point(lat,lon) {
     return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180 ? [lat,lon] : null;
 }
+function nextCameraLabel(state, alert) {
+    const next = state.nextAlert;
+    if (alert.roadConfirmed !== true || alert.gpsHeld === true || alert.test || alert.calibration ||
+        (state.gpsHold && state.gpsHold.active) || (state.displayTest && state.displayTest.active) ||
+        typeof alert.id !== 'string' || !alert.id.trim() || !next ||
+        typeof next.id !== 'string' || !next.id.trim() || next.id === alert.id || next.id === alert.displayId ||
+        !Number.isFinite(next.distanceM) || next.distanceM <= 0) return null;
+    const metres = Math.round(next.distanceM);
+    return Number.isSafeInteger(metres) ? 'Следующая камера · ' + metres + ' м' : null;
+}
 function model(state,version,centralScale) {
     const v=trip.model(state,version), s=state||{}, raw=s.atlasMap||{}, a=v.active?s.alert:{};
     const roads=Array.isArray(raw.roads)?raw.roads.slice(0,36).map(r=>{
@@ -49,7 +59,7 @@ function model(state,version,centralScale) {
         heading:s.gpsFix&&Number.isFinite(s.gpsFix.headingDeg)&&s.gpsFix.headingDeg>=0&&s.gpsFix.headingDeg<360?s.gpsFix.headingDeg:null,
         street:s.street&&s.street.state==='ready'&&typeof s.street.name==='string'?s.street.name.slice(0,80):'',
         region:typeof raw.region==='string'?raw.region.slice(0,40):'',outputs:v.text.tripOutputs,
-        cameraTitle:types[0]||String(a.title||'Камера').slice(0,80),types,outputProfiles,
+        nextCamera:nextCameraLabel(s,a),cameraTitle:types[0]||String(a.title||'Камера').slice(0,80),types,outputProfiles,
         centralScale:Number.isInteger(centralScale)&&centralScale>=65&&centralScale<=125?centralScale:100});
 }
 function distance(v){return v===null?'—':v>=1000?(v/1000).toFixed(1).replace('.',',')+' км':v+' м';}
@@ -154,7 +164,15 @@ function captureArrow(c,side,x,y,size,ink) {
 function hero(c,v,x,y,w,h) {
     const k=v.centralScale/100, left=x+23, inner=w-46;
     c.roundRect(x,y,w,h,12,C.panel);
-    text(c,phases[v.phase],left,y+h*.17,22,inner,C.accent,true);
+    const headerY=y+h*.17, phase=phases[v.phase];
+    text(c,phase,left,headerY,22,inner,C.accent,true);
+    if (v.nextCamera) {
+        const phaseWidth=c.textWidth(phase,22,{literal:true,font:'bold'});
+        const nextWidth=c.textWidth(v.nextCamera,22,{literal:true,font:'label'});
+        if (phaseWidth + nextWidth + 24 <= inner) {
+            text(c,v.nextCamera,left+inner,headerY,22,nextWidth,C.dim,false,'right');
+        }
+    }
     text(c,v.active?v.cameraTitle:v.phase==='idle'?'Активных камер нет':'Предупреждения',left,y+h*.37,34*k,inner,C.text,true);
     const metric=v.active?distance(v.distance):(v.speed===null?'—':v.speed)+' км/ч';
     text(c,metric,left,y+h*.65,Math.min(66,h*.22)*k,inner,C.text,true);
@@ -228,7 +246,7 @@ function editor(v,context){
     v.cameraOutput='all';v.title='Настроить уведомление';v.edit=null;v.sheet=0;v.sheets=1;
     const example=live&&live.alert||samples.alert||{controls:['speed','redlight'],distanceM:180,distance:180,
         roadConfirmed:true,limitKmh:60,speedKmh:48,captureDirectionVerified:true,captureDirection:'front'};
-    v.sample=model(Object.assign({},state,{alert:example,enabled:true,gpsMotion:{state:'moving',speedKmh:48},
+    v.sample=model(Object.assign({},state,{alert:example,nextAlert:null,enabled:true,gpsMotion:{state:'moving',speedKmh:48},
         vehicleMotion:{}}),context.version,pct);
     v.previewActive=!!live;v.previewStarting=!!local.starting;
     v.previewOverride=local.scale||null;v.previewCards=samples.cards||live&&live.cards||{};
