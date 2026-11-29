@@ -4,9 +4,17 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { create } = require('./ui_harness.js');
 const home = require('../src/atlas-home.js');
 const stage = require('../src/atlas-stage.js');
+
+function decodedFrame(png) {
+    assert.strictEqual(png.readUInt32BE(16), 1600);
+    assert.strictEqual(png.readUInt32BE(20), 520);
+    assert.strictEqual(png.toString('ascii', 37, 41), 'IDAT');
+    return zlib.inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+}
 
 async function main() {
     const h = create();
@@ -22,8 +30,9 @@ async function main() {
         await app._prepareAtlasEntry();
         assert.strictEqual(frame.cells['0:Graphic'], 'atlas_entry.png');
         assert.strictEqual(frame.visible, true);
-        assert.deepStrictEqual(fs.readFileSync(asset),
-            stage.drawPng(canvas => stage.scene(canvas, 'trip', home.entryModel(), null, true)));
+        const packaged = decodedFrame(fs.readFileSync(asset));
+        const live = decodedFrame(stage.drawPng(canvas => stage.scene(canvas, 'trip', home.entryModel(), null, true)));
+        assert(packaged.equals(live), 'startup pixels match the native renderer across zlib versions');
         await h.enter(trip);
         assert(app._atlasIntroTimer);
         assert.strictEqual(h.current(), trip);
