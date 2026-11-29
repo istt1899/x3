@@ -12,6 +12,12 @@ const app = path.join(stage, 'source/javascript');
 const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'source/manifest.json'), 'utf8'));
 assert.strictEqual(manifest.proxies['de.bmw.infrastructure.VehicleInformation'].attributes.statusGearboxDrive, 's',
     'The Store must accept a selector field with a notifier and no getter');
+assert.strictEqual(manifest.proxies['de.bmw.infotainment.vehicle.Vehicle2'].attributes.statusLightStatus, 'rs');
+const appVersion = require('../../apps/marku_ambient_studio/app.json').version;
+const packageFile = stage + '@' + appVersion + '.tgz';
+const pkg = JSON.parse(execFileSync('tar', ['-xzOf', packageFile, 'package.json'], { encoding: 'utf8' }));
+assert.strictEqual(pkg.mguAppStartType, 'autostart');
+const { watchLever } = require(path.join(app, 'strobe-lever'));
 const { headlightTest } = require(path.join(app, 'headlight-test'));
 const { lightStudio } = require(path.join(app, 'light-studio'));
 const { previewCabin } = require(path.join(app, 'preview-cabin'));
@@ -19,8 +25,8 @@ const { Recorder } = require(path.join(app, 'kit/record'));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-studio-'));
 const settingsFile = path.join(dataDir, 'settings.json');
 
-function open(vehicle) {
-    const { ctx } = headUnit(stage, { dataDir });
+function open(vehicle, dir = dataDir) {
+    const { ctx } = headUnit(stage, { dataDir: dir });
     const { lights, control } = previewCabin(ctx);
     const captions = [];
     const cv = new Recorder(1600, 520);
@@ -50,6 +56,8 @@ function verifyPlayback() {
         status: () => Object.assign({ busy: false, note: '', blocked: '' }, state),
         start: (program) => { starts.push(program); },
         stop: () => { stops++; },
+        stopManual: () => { stops++; },
+        leverStatus: { signal: () => false },
         checkBMW: () => { checks++; },
         recover: () => { recoveries++; },
     };
@@ -67,6 +75,10 @@ function verifyPlayback() {
         assert(ui.captions.includes('Тест завершён'));
         assert(ui.captions.includes('Обе выключены'));
         ui.press('strobe-toggle');
+        assert(ui.captions.includes('Рычаг · Выкл'));
+        ui.press('strobe-lever');
+        assert(ui.captions.includes('Рычаг · Вкл'));
+        ui.press('strobe-lever');
         ui.press('strobe-mode1');
         ui.press('strobe-play');
         assert(ui.captions.includes('Левая включена'));
@@ -123,12 +135,12 @@ function verifyPlayback() {
 
 async function verifyHardware() {
     const acceptTimed = ([sid, , , , , , ticks]) => sid === 0x2E && ticks > 0;
-    function rig({ controller = 'timed', beforeSend, onWait, onRequest, onHold, keepSpeed = true } = {}) {
+    function rig({ controller = 'timed', beforeSend, onWait, onRequest, onHold, keepSpeed = true, beamSignal, loadFlm, saveFlm } = {}) {
         let now = 10000;
-        const calls = [], holds = [], times = [];
+        const calls = [], holds = [], times = [], addresses = [];
         const outputs = Array(9).fill(0);
         const test = headlightTest({
-            available: () => '',
+            available: () => '', beamSignal, loadFlm, saveFlm,
             hold: async (on) => { holds.push(on); if (onHold) onHold(test, on); },
             now: () => now, log: { warn() {} },
             wait: async (ms) => {
@@ -147,6 +159,7 @@ async function verifyHardware() {
                 if (options.beforeSend) options.beforeSend();
                 calls.push([sid, ...data]);
                 times.push(now);
+                addresses.push(address);
                 const forced = onRequest && onRequest(sid, data, test, address);
                 if (forced !== undefined) return forced;
                 if (sid === 0x22) {
@@ -159,11 +172,11 @@ async function verifyHardware() {
                     assert.strictEqual(data[0], controller === 'bdc' ? 0x45 : 0xE3);
                     outputs[data[3]] = data[4];
                 }
-                return [sid + 0x40, ...data.slice(0, { 0x10: 1, 0x2E: 2, 0x2F: 3 }[sid])];
+                return [sid + 0x40, ...data.slice(0, { 0x10: 1, 0x2E: 2, 0x2F: 3, 0x31: 3 }[sid])];
             } },
         });
         const parked = () => { test.updateSpeed(0); test.updateGear('gearbox', 'P'); };
-        return { test, parked, calls, holds, times, advance: (ms) => { now += ms; } };
+        return { test, parked, calls, holds, times, addresses, advance: (ms) => { now += ms; } };
     }
     const program = { mode: 2, flashMs: 150, every: 500, burst: 2 };
     const ok = rig();
@@ -274,6 +287,7 @@ async function verifyHardware() {
 
     const headModules = rig({ controller: 'none', onRequest: (sid, data, test, address) => {
         if (address === 0x40) return undefined;
+        if (address === 0x44) return [0x7F, sid, 0x31];
         return data[1] === 0xDB ? [0x62, ...data, ...Array(75).fill(0)] : null;
     } });
     headModules.parked();
@@ -281,6 +295,56 @@ async function verifyHardware() {
     assert(headModules.calls.length > 3 && headModules.calls.every(([sid]) => sid === 0x22));
     assert.strictEqual(headModules.test.status().profile, 'FLM02');
     assert.strictEqual(headModules.test.status().detail, 'STB-MODULE');
+
+    let beam = false, learned = null, refuseReturn = false;
+    const direct = rig({
+        beamSignal: () => beam,
+        loadFlm: () => learned,
+        saveFlm: (value) => { learned = value; },
+        onWait: (running) => {
+            const note = running.status().note;
+            if (note.startsWith('Включите штатный')) beam = true;
+            if (note.startsWith('Теперь выключите')) beam = false;
+        },
+        onRequest: (sid, data, running, address) => {
+            if (address === 0x40) return undefined;
+            if (sid === 0x22) {
+                if (data[1] !== 0xDB) return [0x7F, sid, 0x31];
+                const slots = Array(75).fill(0);
+                const offset = address === 0x43 ? 5 : 20;
+                slots[40] = 35; slots[42] = 10; // Another light is on throughout learning.
+                if (beam) {
+                    slots[offset] = address === 0x43 ? 72 : 67;
+                    slots[offset + 2] = 50;
+                }
+                return [0x62, ...data, ...slots];
+            }
+            if (sid === 0x10 && data[0] === 1 && address === 0x44 && refuseReturn) return null;
+            return undefined;
+        },
+    });
+    direct.parked();
+    await direct.test.checkBMW();
+    assert(direct.test.status().canLearnFlm);
+    await direct.test.start(program);
+    assert(direct.calls.every(([sid]) => sid === 0x22), 'Require a paired profile before sending to FLM02');
+    await direct.test.learnFlm();
+    assert.deepStrictEqual(learned, [[{ channel: 2, pwm: 72 }], [{ channel: 5, pwm: 67 }]]);
+    assert(direct.calls.every(([sid]) => sid === 0x22), 'Learning does not send lamp or session commands');
+    refuseReturn = true;
+    await direct.test.start({ ...program, mode: 1 });
+    const directWrites = direct.calls.map((call, i) => [direct.addresses[i], ...call])
+        .filter((call) => call[1] === 0x31 && call[6] > 0);
+    assert.deepStrictEqual(directWrites.slice(0, 2), [
+        [0x43, 0x31, 1, 0xA5, 0x4B, 2, 72, 2], [0x44, 0x31, 1, 0xA5, 0x4B, 5, 67, 2],
+    ]);
+    assert(direct.test.status().recovery.includes('Правая FLM02'));
+    refuseReturn = false;
+    const recoveryAt = direct.calls.length;
+    await direct.test.recover();
+    assert.deepStrictEqual(direct.addresses.slice(recoveryAt), [0x44]);
+    assert.deepStrictEqual(direct.calls.slice(recoveryAt), [[0x10, 1]]);
+    assert.strictEqual(direct.test.status().recovery, null);
 
     const queue = rig({ beforeSend: (sid, data, test) => {
         if (sid === 0x2E && data[5] > 0) test.clearGear();
@@ -326,6 +390,67 @@ async function verifyHardware() {
     const previous = stale.calls.length;
     await stale.test.start(program);
     assert.strictEqual(stale.calls.length, previous, 'Stale speed also blocks a new launch');
+}
+
+async function verifyBootGesture() {
+    const bootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-boot-'));
+    const reopen = () => open({}, bootDir).settings;
+    const firstSettings = reopen();
+    firstSettings.set('studioLever', true);
+    firstSettings.set('studioStrobe', { mode: 2, burst: 3, flash: 1, rate: 2 });
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(bootDir, 'settings.json'), 'utf8')).studioLever, true);
+    const calls = [];
+    let now = 20000, receive, canPoll, available, blocked = 'Нет скорости';
+    function boot(settings) {
+        return watchLever({
+            settings,
+            now: () => now,
+            signals: { watch: async (iface, _id, callbacks, _log, opts) => {
+                assert(iface.endsWith('Vehicle2'));
+                assert.strictEqual(opts.pollMs, 100);
+                receive = callbacks.statusLightStatus;
+                canPoll = opts.pollWhen;
+                available = opts.onAvailability;
+            } },
+            headlights: {
+                status: () => ({ blocked }),
+                start: (program) => { calls.push(program); },
+                stop: () => { calls.push('stop'); },
+            },
+            log: { info() {}, warn() {} },
+        });
+    }
+    const settings = reopen();
+    const lever = boot(settings);
+    await lever.watching;
+    assert(canPoll());
+    const sample = (value, delay = 100) => {
+        now += delay;
+        receive({ statusMainBeam_headlightFlasher: value }, now);
+    };
+    const off = () => { for (let i = 0; i < 12; i++) sample(0); };
+    const pull = () => { sample(1); sample(0); };
+    off(); pull(); pull(); pull();
+    assert.deepStrictEqual(calls, [], 'Starting in the background cannot light the headlights without Park');
+    blocked = '';
+    off(); pull(); pull();
+    assert.deepStrictEqual(calls, []);
+    available(false);
+    off(); pull(); pull();
+    assert.deepStrictEqual(calls, [], 'A provider reconnect discards a partial gesture');
+    pull();
+    assert.deepStrictEqual(calls, [{ mode: 2, flashMs: 80, every: 333, burst: 3, fog: false, source: 'lever' }]);
+    settings.set('studioLever', false);
+    assert(!canPoll());
+    assert.deepStrictEqual(calls.slice(1), ['stop']);
+    assert.strictEqual(reopen().get('studioLever'), false);
+    const restarted = boot(reopen());
+    await restarted.watching;
+    off(); pull(); pull(); pull();
+    assert(!canPoll());
+    assert.strictEqual(calls.length, 2, 'A disabled trigger stays off after reopening settings');
+    fs.unlinkSync(path.join(bootDir, 'settings.json'));
+    fs.rmdirSync(bootDir);
 }
 
 async function verifyQueuedTransport() {
@@ -437,7 +562,7 @@ try {
     fs.rmdirSync(dataDir);
 }
 
-verifyHardware().then(verifyQueuedTransport).then(() => {
-    console.log('Headlight strobe: confirmation, parked interlock, BDC profiles, cadence, stop, cleanup and ECU refusals passed');
+verifyHardware().then(verifyBootGesture).then(verifyQueuedTransport).then(() => {
+    console.log('Headlight strobe: confirmation, parked interlock, BDC, FLM02, autostart gesture and settings, stop, cleanup and ECU refusals passed');
     execFileSync(process.execPath, [path.join(__dirname, 'test_ambient_native_ui.js')], { stdio: 'inherit' });
 }).catch((error) => { console.error(error); process.exitCode = 1; });

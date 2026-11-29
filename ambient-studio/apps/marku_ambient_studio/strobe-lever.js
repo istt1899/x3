@@ -1,0 +1,107 @@
+'use strict';
+
+const { flashLengths, intervals, orderNames } = require('./headlight-preview');
+
+// Gesture timing from MIT-licensed Ambient Config.
+// https://github.com/cauliflowermossgrape/idrive7-apps/blob/23e128fc4c92d7803ba6daf32ef7c543de31a1d7/apps/ambient_config/lever.js
+// The signal reports either the flasher or high beam. Count completed short
+// pulses only, after a known OFF state. The caller feeds it only while parked
+// and idle, since commands the app sends can also affect this signal.
+const ARM_MS = 1000, PULSE_MS = 1500, GAP_MS = 1200, PULLS = 3, COOL_MS = 2000;
+
+/* The signal's value: true on, false off, null not known (names or wire numbers). */
+const beamOf = (v) => (v === 'EIN' || v === 1 ? true : v === 'AUS' || v === 0 ? false : null);
+
+class Lever {
+    constructor() { this.offAt = null; this.onAt = null; this.pull = false; this.count = 0; this.lastEnd = null; this.coolUntil = 0; }
+
+    beam(on, t) {
+        if (on === null) { this.offAt = null; this.onAt = null; this.count = 0; return false; }
+        if (!on) {
+            if (this.onAt !== null) {
+                const counts = this.pull && t - this.onAt <= PULSE_MS && t >= this.coolUntil;
+                this.count = counts ? this.count + 1 : 0;
+                this.lastEnd = counts ? t : null;
+                this.onAt = null;
+            }
+            if (this.offAt === null) this.offAt = t;
+            if (this.count >= PULLS) { this.count = 0; return true; }
+            return false;
+        }
+        if (this.onAt === null) {
+            this.onAt = t;
+            // the next pull of a set, or the first one after the beam was off long enough
+            const next = this.count > 0 && this.lastEnd !== null && t - this.lastEnd <= GAP_MS;
+            if (!next) this.count = 0;
+            this.pull = next || (this.offAt !== null && t - this.offAt >= ARM_MS);
+            this.offAt = null;
+        }
+        return false;
+    }
+
+    cool(t) { this.coolUntil = t + COOL_MS; this.count = 0; }
+}
+
+const freshMs = 550;
+const key = 'studioLever';
+
+function watchLever({ settings, signals, headlights, log, now = Date.now }) {
+    let lever = new Lever(), sampledAt = -Infinity, beam = null;
+    const clear = () => {
+        lever = new Lever();
+        beam = null;
+        sampledAt = -Infinity;
+    };
+    const enabled = () => settings.get(key) === true;
+    const signal = () => now() >= sampledAt && now() - sampledAt <= freshMs ? beam : null;
+    const pollWhen = () => enabled() || headlights.status().learning === true;
+    settings.onChange((changed) => {
+        if (changed !== key) return;
+        clear();
+        if (!enabled()) headlights.stop('Запуск рычагом выключен');
+    });
+    const watching = signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
+        statusLightStatus: (value, at = now()) => {
+            if (at < sampledAt || now() - at > freshMs) return;
+            const stale = at - sampledAt > freshMs;
+            sampledAt = at;
+            beam = beamOf(value && value.statusMainBeam_headlightFlasher);
+            if (stale || !enabled()) lever = new Lever();
+            const state = headlights.status();
+            if (!enabled() || state.blocked || state.busy || state.recovery) {
+                lever = new Lever();
+                return;
+            }
+            if (!lever.beam(beam, at)) return;
+            lever.cool(at);
+            const options = strobeProgram(settings);
+            if (options.mode === 3) { headlights.screenMode(); return; }
+            log.info('strobe: три моргания распознаны');
+            void headlights.start({ ...options, source: 'lever' });
+        },
+    }, log, { pollMs: 100, pollWhen, onAvailability: (online) => { if (!online) clear(); } });
+    watching.catch((error) => log.warn('strobe lever: ' + error.message));
+    return { signal, watching };
+}
+
+const defaults = { mode: 0, flash: 1, rate: 1, burst: 2, order: 0, fog: false };
+const setting = 'studioStrobe';
+const inRange = (value, start, end) => Number.isInteger(value) && value >= start && value <= end;
+function strobePrefs(settings) {
+    const value = settings.get(setting) || {};
+    return {
+        mode: inRange(value.mode, 0, 3) ? value.mode : defaults.mode,
+        flash: inRange(value.flash, 0, flashLengths.length - 1) ? value.flash : defaults.flash,
+        rate: inRange(value.rate, 0, intervals.length - 1) ? value.rate : defaults.rate,
+        burst: inRange(value.burst, 1, 3) ? value.burst : defaults.burst,
+        order: inRange(value.order, 0, orderNames.length - 1) ? value.order : defaults.order,
+        fog: value.fog === true,
+    };
+}
+
+function strobeProgram(settings) {
+    const { mode, flash, rate, burst, fog } = strobePrefs(settings);
+    return { mode, flashMs: flashLengths[flash], every: intervals[rate], burst, fog };
+}
+
+module.exports = { watchLever, strobePrefs, strobeProgram, defaults, setting, key };

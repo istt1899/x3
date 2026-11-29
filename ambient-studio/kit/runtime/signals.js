@@ -131,7 +131,9 @@ async function watch(iface, instance, handlers, log, opts) {
             }
         }
         if (!onAvailability && p.isAvailable && p.isAvailable()) { res.available = true; fetchAll(); }
-        if (opts && opts.pollMs) setInterval(() => { if (res.available) setImmediate(fetchAll); }, opts.pollMs);
+        if (opts && opts.pollMs) setInterval(() => {
+            if (res.available && (!opts.pollWhen || opts.pollWhen())) setImmediate(fetchAll);
+        }, opts.pollMs);
     } catch (e) {
         res.error = String(e);
         if (log) log.warn('signals ' + iface + ': ' + e);

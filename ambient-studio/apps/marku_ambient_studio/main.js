@@ -30,6 +30,8 @@ const { Control } = require('./control');
 const { Others } = require('./others');
 const { lightStudio } = require('./light-studio');
 const { headlightTest } = require('./headlight-test');
+const { watchLever } = require('./strobe-lever');
+const flm02 = require('./flm02');
 const { previewCabin } = require('./preview-cabin');
 const { t: translate } = require('./kit/i18n');
 const { drawCabin } = require('./cabin');
@@ -126,8 +128,12 @@ async function background(bg) {
         return Car.conditionOf(typeof p === 'string' ? p.replace(/^KOM_/, '') : p);
     };
     const others = new Others({ log }).start();
+    let lever;
     const headlights = headlightTest({
         diag, log,
+        beamSignal: () => lever ? lever.signal() : null,
+        loadFlm: () => settings.get(flm02.setting),
+        saveFlm: (profile) => settings.set(flm02.setting, profile),
         hold: (on) => lights.hold('headlight-test', on, true),
         available: () => {
             if (control._away) return 'BMW в режиме ожидания';
@@ -137,6 +143,8 @@ async function background(bg) {
             return '';
         },
     });
+    lever = watchLever({ settings, signals, headlights, log });
+    headlights.leverStatus = lever;
     const vehicleAway = (away) => {
         control.away(away);
         if (away) headlights.clearGear();

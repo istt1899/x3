@@ -2,7 +2,7 @@
   "id": "marku_ambient_studio",
   "title": "Студия света",
   "description": "Подсветка салона, стробоскоп фар BMW на стоянке и световые эффекты на экране iDrive.",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "vendor": "custom",
   "loggingId": "OASR",
   "iconGlyph": "ambient",
@@ -15,7 +15,7 @@
     "mgu-inputgate": "1.1.0",
     "mgu-deploy": "0.7.11"
   },
-  "autostart": false,
+  "autostart": true,
   "signals": {
     "de.bmw.infotainment.misc.ComfortFunctionIuK": {
       "ambientLightInteriorColour": "w",
@@ -58,7 +58,8 @@
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "the car's speed: driven (for a car that does not say it is locked and left), and the stationary headlight strobe",
-      "statusCarSpeed2": "rs"
+      "statusCarSpeed2": "rs",
+      "statusLightStatus": "rs"
     }
   },
   "screens": [
@@ -190,6 +191,11 @@
           "Справа"
         ]
       ]
-    }
+    },
+    {"key": "studioLever", "label": "Стробоскоп · запуск рычагом", "type": "bool", "default": false, "hidden": true},
+    {"key": "studioStrobe",
+      "label": "Режим стробоскопа", "type": "json", "default": null, "hidden": true},
+    {"key": "studioFlm02",
+      "label": "Дальний свет FLM02", "type": "json", "default": null, "hidden": true}
   ]
 }
