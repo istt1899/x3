@@ -196,15 +196,19 @@ function styleMatches(actual,original,brightnessPct,opacityPct){
         assert.strictEqual(card.presentation(uncertain).limit,null);
         assert.strictEqual(card.presentation(uncertain).direction,'unknown');
         // Sample interior regions of all six visible groups, away from dividers.
-        const areas = { limit:[13,10,65,94], distance:[82,37,181,64], types:[81,71,180,94],
-            direction:[197,20,250,60], speed:[251,30,309,73], status:[82,8,188,27] };
+        const zones = {
+            hud: { limit:[13,10,65,94], distance:[82,37,181,64], types:[81,71,180,94],
+                direction:[197,20,250,60], speed:[251,30,309,73], status:[82,8,188,27] },
+            map: { limit:[130,40,173,95], distance:[13,46,126,76], types:[13,8,201,29],
+                direction:[183,36,221,83], speed:[230,38,309,78], status:[213,8,309,29] }
+        };
         function tile(image, [x0,y0,x1,y1]) {
             const rows = [];
             for (let y=y0;y<y1;y++) rows.push(image.slice((y*card.width+x0)*4,(y*card.width+x1)*4));
             return Buffer.concat(rows);
         }
         for (const target of ['hud','map']) {
-            const original=card.card(uncertain,target);
+            const areas=zones[target], original=card.card(uncertain,target);
             assert(card.card(uncertain,target,composition.normalize()[target]).equals(original));
             assert(card.card(uncertain,target,noContent).equals(Buffer.alloc(original.length)));
             for (const key of composition.KEYS) {

@@ -2,8 +2,37 @@
 'use strict';
 const assert=require('assert');
 const harness=require('./ui_harness.js');
+const zlib=require('zlib');
+const cameraScene=require('../src/atlas-camera-scene.js');
+const layers=require('../../../native/marku-kaluga-cameras/files/camera-layers.js');
 
+function checkClusterSample() {
+    const alert=layers.layoutSample, target='map';
+    const raw=layers.styledPixels(alert,target);
+    const card=zlib.deflateSync(raw).toString('base64');
+    const size={x:19,y:31,w:621,h:150}, aspect=.84;
+    for(const canvas of [{width:1088,height:480},{width:354,height:160}]) {
+        for(const profile of [{x:500,y:880,scalePct:100,brightnessPct:100,opacityPct:100},
+            {x:910,y:75,scalePct:150,brightnessPct:40,opacityPct:65}]) {
+            const physical=layers.layoutFor(target,canvas,'test',profile).card;
+            const calls=[];
+            const sketch={scaleX:aspect,roundRect:(...args)=>calls.push(args),raster:(...args)=>calls.push(args)};
+            assert.strictEqual(cameraScene.sampleFrame(sketch,{target,card,canvas,profile,neutral:true},
+                size.x,size.y,size.w,size.h),'');
+            const [preview,ink]=calls;
+            const sy=preview[3]/canvas.height, sx=preview[2]/canvas.width;
+            assert.deepStrictEqual(ink.slice(0,4),[target,card,320,96]);
+            assert.deepStrictEqual([(ink[4]-preview[0])/sx,(ink[5]-preview[1])/sy,ink[6]/sx,ink[7]/sy].map(Math.round),
+                [physical.x,physical.y,physical.width,physical.height]);
+            assert.deepStrictEqual(ink[8],profile);
+            assert.deepStrictEqual(zlib.inflateSync(Buffer.from(ink[1],'base64')),raw);
+        }
+    }
+    assert.strictEqual(raw[(50*320+10)*4],25);
+    assert.strictEqual(raw[(34*320+160)*4],88);
+}
 async function main(){
+    checkClusterSample();
     const h=harness.create(), app=h.app, stage=app._atlasStage;
     const action=name=>app._atlasAction(name);
     const hud={scalePct:80,brightnessPct:80,opacityPct:100,x:500,y:700};
@@ -14,8 +43,8 @@ async function main(){
         await app._setupRhmi();
         h.setState(state);
         await h.enter(h.ui.containers[113].name);
-        assert(h.byName.atlasKey13_6.visible);
-        assert.strictEqual(app._atlasKeys.atlasKey13_6.command,'atlasCameraOpen');
+        const cameraKey=Object.keys(app._atlasKeys).find(name=>name.startsWith('atlasKey13_')&&app._atlasKeys[name]&&app._atlasKeys[name].command==='atlasCameraOpen');
+        assert(cameraKey&&h.byName[cameraKey].visible&&h.byName[cameraKey].enabled);
         await action('atlasCameraOpen');
         assert.strictEqual(stage.view.cameraOutput,'all');
         assert.strictEqual(stage.view.buttons[0].enabled,false);

@@ -15,8 +15,11 @@ for (const target of ['hud', 'map']) {
                 if (first.readUInt32LE(offset) === next.readUInt32LE(offset)) continue;
                 changed++;
                 const x = (offset / 4) % card.width, y = Math.floor(offset / 4 / card.width);
-                assert(x >= 209 && x <= 243, 'Animation must stay in its optical diagram');
-                assert((side !== 'rear' && y < 24) || (side !== 'front' && y >= 56 && y < 80), 'Only the selected bumper may animate');
+                const cluster = target === 'map';
+                assert(cluster ? x >= 192 && x <= 219 : x >= 209 && x <= 243, 'Animation stays in the optical diagram');
+                const front = cluster ? y < 52 : y < 24;
+                const rear = cluster ? y >= 68 && y < 84 : y >= 56 && y < 80;
+                assert((side !== 'rear' && front) || (side !== 'front' && rear), 'Only the selected bumper animates');
             }
             assert.strictEqual(changed > 0, side !== 'unknown');
             styles.add(first.toString('base64'));

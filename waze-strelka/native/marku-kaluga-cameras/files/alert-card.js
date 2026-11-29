@@ -5,6 +5,11 @@ const fonts = require('./camera-font.json').sizes.map(s => Object.assign({}, s, 
 const width = 320, height = 96;
 const types = ['speed', 'lane', 'redlight', 'average', 'belt', 'stopline', 'pedestrian', 'phone', 'signs_marking', 'road_position', 'camera'];
 const captureSides = ['front', 'rear', 'both'];
+const clusterTitles = {
+    speed:'Скорость', lane:'Полоса', redlight:'Светофор', average:'Ср. скорость',
+    belt:'Ремень', stopline:'Стоп-линия', pedestrian:'Переход', phone:'Телефон',
+    signs_marking:'Разметка', road_position:'Положение ТС', camera:'Камера'
+};
 function confirmedDirection(alert) {
     if (alert.captureDirectionVerified === true && captureSides.includes(alert.captureDirection)) return alert.captureDirection;
     const capture = alert.capture;
@@ -43,8 +48,18 @@ function presentation(alert) {
 function card(alert, target, profile) {
     alert = alert || {};
     const model=presentation(alert), px=Buffer.alloc(width*height*4);
-    const white=[244,247,250], amber=[255,190,94], red=[255,90,88], muted=[184,194,204], ink=[12,17,24], teal=[128,220,209];
+    const cluster = target === 'map';
+    const white = cluster ? [247,248,250] : [244,247,250];
+    const amber = cluster ? [255,202,147] : [255,190,94];
+    const muted = cluster ? [211,194,178] : [184,194,204];
+    const ink = cluster ? [25,22,19] : [12,17,24];
+    const red = [255,90,88], opticsInk = cluster ? amber : [128,220,209];
+    let compactCapture = false;
     function put(x,y,color,alpha) {
+        if (compactCapture) {
+            x = 184 + (x - 198) * .78;
+            y = 39 + (y - 4) * .58;
+        }
         x=Math.round(x);y=Math.round(y);if(x<0||x>=width||y<0||y>=height||alpha<=0)return;
         const off=(y*width+x)*4,a=alpha/255,b=px[off+3]/255,out=a+b*(1-a);
         for(let c=0;c<3;c++)px[off+c]=Math.round((color[c]*a+px[off+c]*b*(1-a))/out);
@@ -101,8 +116,8 @@ function card(alert, target, profile) {
             const startY = cameraY + 3;
             if (style === 'trail') {
                 // A stepped path with two travelling chevrons. Both bend toward the bumper.
-                line(234, startY, 222, startY, teal, 2);
-                line(222, startY, 214, tipY, teal, 2);
+                line(234, startY, 222, startY, opticsInk, 2);
+                line(222, startY, 214, tipY, opticsInk, 2);
                 for (let i = 0; i < 2; i++) {
                     const t = (frame + i / 2) % 1;
                     const x = 222 - 8 * t, y = startY + (tipY - startY) * t;
@@ -114,21 +129,21 @@ function card(alert, target, profile) {
                 for (let i = 0; i < 3; i++) {
                     const t = (frame + i / 3) % 1;
                     const x = 229 - 13 * t, y = startY + (tipY - startY) * t;
-                    const span = 2 + 3 * t, color = i === 0 ? white : teal;
+                    const span = 2 + 3 * t, color = i === 0 ? white : opticsInk;
                     line(x - span / 2, y + sign * span, x, y, color, 2);
                     line(x, y, x + span, y - sign * span / 2, color, 2);
                 }
             } else {
-                line(230, startY, 214, tipY, teal, 2);
+                line(230, startY, 214, tipY, opticsInk, 2);
                 if (style === 'beam') {
                     // The outside edge stays still so the direction is legible at every phase.
-                    line(230, startY - sign * 2, 219, tipY + sign * 4, teal, 1);
+                    line(230, startY - sign * 2, 219, tipY + sign * 4, opticsInk, 1);
                     circle(Math.round(228 - 12 * frame), Math.round(startY + (tipY - startY) * frame), 2, white);
                 }
             }
-            cameraBody(230, cameraY, teal);
-            line(214, tipY, 217, tipY + sign * 6, teal, 2);
-            line(214, tipY, 221, tipY - sign, teal, 2);
+            cameraBody(230, cameraY, opticsInk);
+            line(214, tipY, 217, tipY + sign * 6, opticsInk, 2);
+            line(214, tipY, 221, tipY - sign, opticsInk, 2);
         }
         if (side === 'front' || side === 'both') beam(true);
         if (side === 'rear' || side === 'both') beam(false);
@@ -151,19 +166,85 @@ function card(alert, target, profile) {
         else if(type==='pedestrian') {circle(x+11,y+5,2,white);rect(x+10,y+9,2,8,white);rect(x+6,y+12,10,2,amber);}
         else {rect(x+4,y+7,14,10,white);rect(x+6,y+4,6,3,white);circle(x+12,y+12,4,ink);circle(x+12,y+12,2,amber);}
     }
-    const content = composition.normalizeProfile(profile);
-    if (!composition.hasContent(content) && !model.test && !model.calibration) return px;
-
-    // Retain the same positions for enabled elements so they stay easy to find.
-    if (target === 'map') {
-        const radius = 7;
+    function bounded(value, maxWidth) {
+        if (measure(value, 18) <= maxWidth) return value;
+        while (value.length && measure(value + '...', 18) > maxWidth) value = value.slice(0, -1);
+        return value + '...';
+    }
+    function drawCluster(content) {
+        const edgeInk = [88,69,56], radius = 12;
         for (let y = 0; y < height; y++) {
             const edge = Math.max(radius - Math.min(y, height - 1 - y), 0);
             const inset = Math.round(radius - Math.sqrt(radius * radius - edge * edge));
-            rect(inset, y, width - inset * 2, 1, [10,16,24], 232);
+            const boundary = y === 0 || y === height - 1;
+            rect(inset + 1, y, width - inset * 2 - 2, 1, boundary ? edgeInk : ink, 240);
+            put(inset, y, edgeInk, 240);
+            put(width - 1 - inset, y, edgeInk, 240);
+        }
+
+        const mode = model.calibration ? 'КАЛИБР.' : model.test ? 'ТЕСТ' :
+            model.distanceStale ? 'Нет GPS' : model.decoy ? 'Муляж' : model.mode;
+        const showMode = content.status || model.test || model.calibration;
+        if (content.types) {
+            const count = model.controls.length - 1 + model.extraControls;
+            const more = count ? '+' + count : '';
+            const titleWidth = (showMode ? 172 : 273) - (more ? measure(more, 18) + 7 : 0);
+            const title = bounded(clusterTitles[model.controls[0]], titleWidth);
+            cameraBody(14, 16, amber);
+            text(title, 32, 26, 18, amber);
+            if (more) text(more, 39 + measure(title, 18), 26, 18, amber);
+        }
+        if (showMode) rightAligned(mode, 306, 26, 18, model.test || model.calibration || model.distanceStale || model.decoy ? amber : muted);
+        if (content.types || showMode) rect(14, 34, 292, 1, edgeInk);
+
+        if (content.distance) {
+            const km = model.distance !== null && model.distance >= 1000;
+            const value = model.distance === null ? '—' : km ? (model.distance / 1000).toFixed(1).replace('.', ',') : String(model.distance);
+            const unit = model.distance === null ? '' : km ? 'км' : 'м';
+            const room = 112 - (unit ? measure(unit, 18) + 5 : 0);
+            const size = measure(value, 32) <= room ? 32 : 24;
+            text(value, 14, 72, size, white, room);
+            if (unit) text(unit, 19 + Math.min(measure(value, size), room), 72, 18, muted);
+        }
+        if (content.limit) {
+            const sources = { posted:'знак', map:'карта', speedcam:'база', camera:'база', conflict:'спор' };
+            const source = sources[model.limitScope];
+            circle(151, 61, 20, model.limitScope === 'road' ? red : source ? amber : muted);
+            circle(151, 61, 16, [255,245,233]);
+            centered(model.limit === null ? '—' : model.limit, 151, 68, 18, ink);
+            if (source) centered(source, 151, 93, 18, amber);
+        }
+        if (content.direction) {
+            // Keep the verified optical graphic inside the lower row.
+            compactCapture = true;
+            drawCapture(model.direction);
+            compactCapture = false;
+            const direction = { front:'В лоб', rear:'В спину', both:'Обе стороны',
+                unknown:model.mappedApproach ? 'Подход' : 'Сторона —' }[model.direction];
+            rightAligned(direction, 306, 92, 18, model.direction === 'unknown' ? muted : amber);
+        }
+        if (content.speed) {
+            const emphasized = model.overspeed && (!model.flashActive || model.flashPhase);
+            const size = measure(model.speedText, 32) <= 82 ? 32 : 24;
+            rightAligned(model.speedText, 306, 63, size, emphasized ? red : white);
+            rightAligned('км/ч', 306, 77, 18, muted);
         }
     }
+    function calibrationOutline() {
+        // Mark only this card's boundary. It cannot obscure the whole panel.
+        outline(0,0,width,height,amber);
+        [[0,0],[width-9,0],[0,height-9],[width-9,height-9]].forEach(p=>{rect(p[0],p[1],9,2,white);rect(p[0],p[1],2,9,white);});
+    }
 
+    const content = composition.normalizeProfile(profile);
+    if (!composition.hasContent(content) && !model.test && !model.calibration) return px;
+    if (cluster) {
+        drawCluster(content);
+        if (model.calibration) calibrationOutline();
+        return px;
+    }
+
+    // HUD retains the established transparent layout.
     if (content.limit) {
         const labelledLimit = ['posted','map','speedcam','camera','conflict'].includes(model.limitScope);
         const signColor = model.limitScope === 'road' ? red : labelledLimit ? amber : muted;
@@ -179,7 +260,7 @@ function card(alert, target, profile) {
     if (hasMiddleColumn && (content.direction || content.speed)) rect(190, 9, 1, 78, [60,77,86]);
     if (content.status) {
         const heading = model.distanceStale ? 'Нет GPS' : model.decoy ? 'Муляж' : model.mode === 'По дороге' ? 'Камера' : model.mode;
-        text(heading, 82, 23, 18, model.distanceStale || model.decoy ? amber : teal, 105);
+        text(heading, 82, 23, 18, model.distanceStale || model.decoy ? amber : opticsInk, 105);
     }
     if (content.distance) {
         const kilometers = model.distance !== null && model.distance >= 1000;
@@ -203,16 +284,12 @@ function card(alert, target, profile) {
     }
     if (content.direction) {
         const directionLabel = { front: 'В лоб', rear: 'В спину', both: 'Обе стороны', unknown: model.mappedApproach ? 'Подход' : 'Неизвестно' }[model.direction];
-        rightAligned(directionLabel, 313, 94, 18, model.direction === 'unknown' ? muted : teal);
+        rightAligned(directionLabel, 313, 94, 18, model.direction === 'unknown' ? muted : opticsInk);
     }
     if (model.test || model.calibration) {
         rightAligned(model.calibration ? 'КАЛИБР.' : 'ТЕСТ', 308, 22, 18, amber);
     }
-    if(model.calibration) {
-        // Mark only this card's boundary. It cannot obscure the whole panel.
-        outline(0,0,width,height,amber);
-        [[0,0],[width-9,0],[0,height-9],[width-9,height-9]].forEach(p=>{rect(p[0],p[1],9,2,white);rect(p[0],p[1],2,9,white);});
-    }
+    if (model.calibration) calibrationOutline();
     return px;
 }
 module.exports={card,width,height,presentation};

@@ -73,7 +73,7 @@ function model(page, input) {
     const target=context.target==='map'?'map':'hud', display=target==='map'?'Приборы':'HUD';
     const outputs=live.outputs||{}, raw=live.alert||{}, prefs=camera.alertPreferences(state), over=camera.overspeedPreferences(state);
     if(page==='atlasMenu'){
-        set('Атлас',ride.text.tripCameraStatus,[['Скорость',unit(ride.speed,'км/ч')],['Экраны',ride.text.tripOutputs]]);
+        set('Маяк',ride.text.tripCameraStatus,[['Скорость',unit(ride.speed,'км/ч')],['Экраны',ride.text.tripOutputs]]);
     }else if(page==='cameraDetail'){
         v.ride=cameraScene.model(state,context.version,context.centralCameraScalePct);
         v.lens=v.ride.side;
@@ -182,7 +182,7 @@ function model(page, input) {
         rows.push(['Адрес',address]);
         set('Журнал',w('wocCaptureStatus'),rows);
     }else{
-        set('Яндекс Стрелка','Атлас · BMW iDrive 7',[
+        set('Яндекс Стрелка','Маяк · BMW iDrive 7',[
             ['Версия приложения',safe(context.version)],['Камеры','Предупреждения на подходе'],
             ['Управление','Касание или поворот и нажатие iDrive'],['Выходы','Центральный экран, приборы и HUD']]);
     }

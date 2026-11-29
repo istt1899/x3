@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "marku_kaluga_cameras",
-  "version": "0.13.4",
-  "tree": "marku_kaluga_cameras@0.13.4",
+  "version": "0.13.5",
+  "tree": "marku_kaluga_cameras@0.13.5",
   "modules": [
     "src/robertn_waze_cluster.js",
     "src/i18n.js",
@@ -23,6 +23,9 @@
     "src/bmw_hold_bridge.js",
     "src/camera_move_repeater.js",
     "src/atlas-home.js",
+    "src/atlas-mayak-art.js",
+    "src/atlas-geo-map.js",
+    "src/atlas-geo-data.js",
     "src/atlas-camera-scene.js",
     "src/atlas-center-scale.js",
     "src/atlas-controls.js",

@@ -2,7 +2,7 @@
   "build": "node ../../tools/build.js",
   "requires": {
     "waze-on-cluster": "0.9.14",
-    "marku-kaluga-cameras": "0.13.4",
+    "marku-kaluga-cameras": "0.13.5",
     "mgu-deploy": "0.7.11",
     "cluster-render": "0.8.5"
   },
@@ -11,5 +11,5 @@
     "ID7"
   ],
   "title": "Яндекс Стрелка",
-  "description": "Независимое приложение для BMW ID7. Поездка в режиме Атлас, камеры, ограничения скорости, HUD и приборная панель."
+  "description": "Независимое приложение для BMW ID7. Интерфейс «Маяк», карта камер, ограничения скорости, HUD и приборная панель."
 }

@@ -57,7 +57,7 @@ const normal=card.card(a,'map'),calibrated=card.card(Object.assign({},a,{test:tr
 assert.strictEqual(normal.length,320*96*4);assert(!normal.equals(calibrated));
 for(const [x,y] of [[0,0],[319,0],[0,95],[319,95]])assert.strictEqual(calibrated[(y*320+x)*4+3],255);
 assert(!normal.equals(card.card(nearby,'map')),'nearby must hide an unconfirmed road limit');
-assert(!normal.equals(card.card(Object.assign({},a,{controls:['speed']}),'map')),'multiple independently known controls have separate squares');
+assert(!normal.equals(card.card(Object.assign({},a,{controls:['speed']}),'map')),'a combined camera has a distinct cluster heading');
 const dimmed=layers.styledPixels(a,'map',{brightnessPct:40,opacityPct:100});
 const translucent=layers.styledPixels(a,'map',{brightnessPct:100,opacityPct:50});
 const minimum=layers.styledPixels(a,'map',{brightnessPct:10,opacityPct:10});

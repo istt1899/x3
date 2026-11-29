@@ -62,6 +62,9 @@ function text(c,value,x,y,size,width,color,bold,align) {
     }
     c.text(str,x,y,size,color,opts);
 }
+function centralDistance(c,v,x,baseline,size,width,color) {
+    text(c,distance(v.distance),x,baseline,size*v.centralScale/100,width,color,true);
+}
 function cameraIcon(c,x,y,size,fg,bg) {
     const k=size/32;
     c.roundRect(x,y+5*k,32*k,23*k,4*k,fg);c.roundRect(x+4*k,y+1*k,10*k,6*k,2*k,fg);
@@ -316,8 +319,15 @@ function editorDraw(c,v,focus) {
     c.roundRect(x,y,w,h,12,C.panel);
     text(c,screens.center,x+16,y+27,24,w-28,C.text,true);
     if(v.sample&&c.subscene){
-        c.subscene(x+18,y+36,Math.min((w-36)/548,(h-45)/316),
-            cc=>hero(cc,Object.assign({},v.sample,{centralScale:pct}),0,0,548,316));
+        const scale=Math.min((w-36)/651,(h-45)/451);
+        const left=x+(w-651*scale)/2;
+        c.subscene(left,y+35,scale,cc=>{
+            if(cc.hero)cc.hero(0,0,651,451);
+            else cc.roundRect(0,0,651,451,12,'#191613');
+            text(cc,'До камеры',44,81,46,560,'#f4f6f5',true);
+            centralDistance(cc,Object.assign({},v.sample,{centralScale:pct}),44,189,86,565,'#ffca93');
+            text(cc,faces[v.sample.side],49,242,25,560,'#f4f6f5',false);
+        });
     }
     const mirrorScale=draft===null?v.previewOverride:pct;
     drawPhysical(c,v,'map',x+518,y,w,h,mirrorScale);
@@ -336,4 +346,4 @@ function editorDraw(c,v,focus) {
         }else button(c,b,focus);
     });
 }
-module.exports={C,open,openLabel,phases,faces,screens,confirmedDirection,model,distance,text,hero,map,profileText,preview,editor,editorDraw,button,cameraIcon,sampleFrame};
+module.exports={C,open,openLabel,phases,faces,screens,confirmedDirection,model,distance,text,centralDistance,hero,map,profileText,preview,editor,editorDraw,button,cameraIcon,sampleFrame};
