@@ -312,7 +312,8 @@ async function main() {
     });
     await check('a patchd before hud_keep_shown: the render not told it', async () => {
         render.received.length = 0;
-        sync2._toRender(settings(1, 0, 0, 0, 0));
+        sync2._restoreLayout = true;
+        await sync2._restoreOutputs(settings(1, 0, 0, 0, 0), c.mapOutputSnapshot());
         await until('render moved', () => render.received.length === 3);
         assert.deepStrictEqual(render.received[2], { cmd: 'hud', hud_width_pct: '0', hud_x: '0', hud_y: '0' });
     });
@@ -660,6 +661,111 @@ async function main() {
             await patch.close();
             fs.unlinkSync(statusFile);
             fs.rmdirSync(dir);
+        }
+    });
+    await check('a hidden restart restores current saved outputs with both patchd reply formats', async () => {
+        for (const guarded of [false, true]) {
+            const patch = new FakePatch(PSOCK);
+            patch.profileWriteGuards = guarded;
+            if (guarded) {
+                patch.active = 'driverB';
+                patch.own.driverB = patch.map;
+            }
+            let renderer = new FakeRender(RSOCK);
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strelka-hidden-restart-'));
+            const statusFile = path.join(dir, 'status.json');
+            fs.writeFileSync(statusFile, JSON.stringify(renderer._status()));
+            const sync = new ProfileSync({ readProfile: () => Promise.resolve('driverB'), patchPath: PSOCK,
+                renderPath: RSOCK, renderStatusPath: statusFile, pollMs: POLL, replyMs: 150 });
+            await patch.listen();
+            await renderer.listen();
+            sync.start();
+            try {
+                await until('startup settings confirmed', () => sync.profile === 'driverB' && sync._checkOutputs === false);
+                // Another app saves a new choice after this instance went into the background.
+                patch.map = settings(0, 1, 0, 0, 0, 0);
+                await renderer.close();
+                renderer = new FakeRender(RSOCK);
+                renderer.cluster = 0;
+                await renderer.listen();
+                fs.writeFileSync(statusFile, JSON.stringify(renderer._status()));
+                await until('current patchd choice restored', () => renderer.hud === 1 && sync._checkOutputs === false);
+                assert.deepStrictEqual(renderer.received, [{ cmd: 'hud', on: '1' }]);
+                assert.strictEqual(renderer.cluster, 0);
+            } finally {
+                sync.stop();
+                await renderer.close();
+                await patch.close();
+                fs.unlinkSync(statusFile);
+                fs.rmdirSync(dir);
+            }
+        }
+    });
+    await check('missing renderer fields cannot confirm saved outputs before complete status arrives', async () => {
+        const patch = new FakePatch(PSOCK);
+        const renderer = new FakeRender(RSOCK);
+        renderer.cluster = 0;
+        let complete = false;
+        const status = renderer._status.bind(renderer);
+        renderer._status = () => {
+            const message = status();
+            if (!complete) delete message.cluster;
+            return message;
+        };
+        await patch.listen();
+        await renderer.listen();
+        const sync = new ProfileSync({ readProfile: () => Promise.resolve(null), patchPath: PSOCK,
+            renderPath: RSOCK, pollMs: POLL, replyMs: 100 });
+        sync.start();
+        try {
+            await until('partial status received', () => patch.count('profile') > 0);
+            await sleep(180);
+            assert.strictEqual(sync._checkOutputs, true);
+            assert.deepStrictEqual(renderer.received, []);
+            complete = true;
+            await until('complete readback confirmed', () => renderer.cluster === 1 && sync._checkOutputs === false);
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'cluster', on: '1' }]);
+        } finally {
+            sync.stop();
+            await renderer.close();
+            await patch.close();
+        }
+    });
+    await check('a profile change keeps its layout queued while another app owns the renderer', async () => {
+        const patch = new FakePatch(PSOCK);
+        patch.profileWriteGuards = true;
+        patch.own.driverB = settings(0, 1, 60, -40, 15, 0);
+        const renderer = new FakeRender(RSOCK);
+        const sendStatus = renderer._onConnect.bind(renderer);
+        let driver = 'driverA';
+        let busy = false;
+        const statusFile = path.join(os.tmpdir(), 'strelka-busy-profile-' + process.pid + '.json');
+        fs.writeFileSync(statusFile, JSON.stringify(renderer._status()));
+        renderer._onConnect = (socket) => {
+            if (busy) socket.end(JSON.stringify({ ev: 'status', state: 'error', reason: 'busy' }) + '\n');
+            else sendStatus(socket);
+        };
+        await patch.listen();
+        await renderer.listen();
+        const sync = new ProfileSync({ readProfile: () => Promise.resolve(driver), patchPath: PSOCK,
+            renderPath: RSOCK, renderStatusPath: statusFile, pollMs: POLL, replyMs: 150 });
+        sync.start();
+        try {
+            await until('initial profile confirmed', () => sync.profile === 'driverA' && sync._checkOutputs === false);
+            busy = true;
+            driver = 'driverB';
+            await until('new driver active in patchd', () => patch.current === 'driverB');
+            await sleep(POLL * 2);
+            assert.deepStrictEqual(renderer.received, []);
+            busy = false;
+            await until('saved layout applied', () => renderer.hud === 1 && renderer.cluster === 0 &&
+                renderer.hudWidth === 60 && renderer.hudX === -40 && renderer.hudY === 15 && sync._checkOutputs === false);
+            assert.deepStrictEqual(renderer.received.map((msg) => msg.cmd + (msg.on || '')), ['hud1', 'cluster0', 'hud']);
+        } finally {
+            sync.stop();
+            await renderer.close();
+            await patch.close();
+            fs.unlinkSync(statusFile);
         }
     });
     await check('busy renderer is retried after Maps on Cluster releases the control socket', async () => {

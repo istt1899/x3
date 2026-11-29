@@ -125,8 +125,6 @@ const PAGE_STATES = Object.freeze({trip:'ST_OnlineApps_StrelkaTrip',atlasMenu:'S
     position:'ST_OnlineApps_CameraPosition',database:'ST_OnlineApps_CameraDatabase',overspeed:'ST_OnlineApps_CameraOverspeed'});
 const ATLAS_IDS = {main:1,logs:2,cameras:3,diagnostics:4,alerts:5,types:6,calibration:7,position:8,
     database:9,overspeed:11,diagnosticPhoto:12,trip:13,cameraDetail:14,about:15,regions:16,atlasMenu:17,geo:18};
-const ATLAS_ENTRY_GRAPHIC = 'atlas_entry.png';
-const ATLAS_ENTRY_GRACE_MS = 3000;
 const ATLAS_HOME_KEY_COUNT = 8;
 const ATLAS_EDITORS = ['main','alerts','calibration','position','overspeed'];
 const ATLAS_RANGES={
@@ -212,8 +210,6 @@ class WazeClusterApp extends OnlineApp {
         this._regionChoice = null;
         this._regionPage = null;
         this._tripImage = { key: null, context: null, wantedContext: null, file: null, uploadingFile: null, pending: null, rendering: null, sequence: 0 };
-        this._atlasIntroReady = false;
-        this._atlasIntroTimer = null;
         this._atlasEntryOpen = null;
         this._atlasScale = new CenterScale();
         this._atlasGeoMap = atlasGeoMap.createMap();
@@ -326,7 +322,8 @@ class WazeClusterApp extends OnlineApp {
                 }
                 const lastUuid = this.getLastExecutedEntryPointUuid &&
                     this.getLastExecutedEntryPointUuid();
-                return lastUuid ? this._onEntryPointExecute(lastUuid) : undefined;
+                if (lastUuid) this._onEntryPointExecute(lastUuid);
+                else if (foregroundStart && !this._atlasSurface) this._atlasVisible('trip', false, true, true);
             })
             // A ready GPS subscription can emit before initialized() lets us
             // report activity. Reconcile it also for a hidden RHMI start.
@@ -617,9 +614,7 @@ class WazeClusterApp extends OnlineApp {
             logger.info('RESTORE_HMI: re-pushing page content');
             this._written = {};
             this._qr.url = undefined;
-            // A manager restore can also occur while the entry graphic is
-            // covering renderer startup. Keep the same handoff in progress.
-            if (!this._atlasIntroReady) this._hideAtlas();
+            this._tripImage.key = null;
             this._atlasReady = {};
             this._render();
             this._renderLogs();
@@ -777,7 +772,6 @@ class WazeClusterApp extends OnlineApp {
         }
         const description = ours.getDescription();
         return ours.init()
-            .then(() => this._prepareAtlasEntry())
             .then(() => this.rhmiApplication.mapEntryState(description.uuid, this._rhmiStates.trip))
             .then(() => Promise.resolve()
                 .then(() => ours.entryPoint.setText(description.textId))
@@ -787,42 +781,15 @@ class WazeClusterApp extends OnlineApp {
             .then(() => logger.info(`entry point ${description.name} ENABLED`));
     }
 
-    async _prepareAtlasEntry() {
-        const stem = String(ATLAS_IDS.trip);
-        const frame = 'atlasFrame' + stem;
-        const rows = ['atlasSection' + stem, 'atlasStatus' + stem];
-        for (let i = 0; i < ATLAS_HOME_KEY_COUNT; i++) rows.push('atlasKey' + stem + '_' + i);
-        const setVisible = async (name, visible) => {
-            const component = this._components[name];
-            await (component.setVisible ? component.setVisible(visible)
-                : component.setProperty('Visible', visible ? 1 : 0, 'UInt'));
-            this._written['visible:' + name] = visible;
-        };
-        try {
-            await this._components[frame].setValue(0, 'Graphic', ATLAS_ENTRY_GRAPHIC, 'ResourceId');
-            await this._rhmiStates.trip.updateResources();
-            await Promise.all(rows.map(name => setVisible(name, false)).concat(setVisible(frame, true)));
-            await this.rhmiApplication.flush();
-            this._atlasIntroReady = true;
-        } catch (error) {
-            logger.warn('Atlas entry graphic: ' + error.message);
-        }
-    }
-
-    _finishAtlasIntro() {
-        clearTimeout(this._atlasIntroTimer);
-        this._atlasIntroTimer = null;
-        this._atlasIntroReady = false;
-    }
-
     _onEntryPointExecute(uuid) {
-        if (this._shutdownPromise || !this.rhmiApplication || !uuid) {
+        if (this._shutdownPromise || !this._rhmiStates.trip || !uuid) {
             return Promise.resolve();
         }
-        const entry = { cancelled: false };
+        const entry = { cancelled: false, nativeVisible: false, completed: false };
         this._atlasEntryOpen = entry;
         const canOpen = () => this._atlasEntryOpen === entry && !entry.cancelled &&
-            this._visible && this._atlasRequested === 'trip' && !this._shutdownPromise;
+            this._visible && this._atlasSurface === String(ATLAS_IDS.trip) &&
+            (!this._atlasRequested || this._atlasRequested === 'trip') && !this._shutdownPromise;
         this._sawForeground = true;
         /* the tile opens the main page, whichever page the app was left on;
          * its stack change may have come first and opened the Logs page's socket */
@@ -837,19 +804,25 @@ class WazeClusterApp extends OnlineApp {
         this._pages = this._emptyPages();
         this._logs.close();
         this._cancelCameraHold('ENTRY_POINT');
-        this._setVisible(true);
+        // A tile execution is a foreground request. Populate the mapped
+        // page even when the manager's OPEN response or visibility event is late.
+        this._atlasVisible('trip', false, true, true);
         return Promise.resolve()
-            .then(() => canOpen() && !this._atlasIntroReady ? this._prepareAtlasEntry() : undefined)
             .then(() => {
                 if (canOpen()) return this.rhmiApplication.openEntryState(uuid);
             })
-            .then(() => {
-                // A reselected tile may acknowledge without a native visibility event.
-                if (canOpen() && !this._atlasSurface) this._atlasVisible('trip',false,true);
+            .catch(error => {
+                logger.warn('openEntryState: ' + (error && error.message));
+                if (canOpen() && !entry.nativeVisible) {
+                    return this.rhmiApplication.openState(PAGE_STATES.trip);
+                }
             })
-            .catch((err) => logger.warn(`openEntryState failed: ${err && err.message}`))
+            .catch(error => logger.warn('Mayak home: ' + (error && error.message)))
             .then(() => {
-                if (this._atlasEntryOpen === entry && !entry.cancelled) this._atlasEntryOpen = null;
+                entry.completed = true;
+                if (this._atlasEntryOpen === entry && entry.nativeVisible && !entry.cancelled) {
+                    this._atlasEntryOpen = null;
+                }
             });
     }
 
@@ -1529,8 +1502,7 @@ class WazeClusterApp extends OnlineApp {
                 const selector='atlasSection'+stem, picker=rhmi.getByName(selector);
                 this._components[selector]=picker;
                 picker.on('action',event=>{
-                    if(!this._visible || this._atlasSurface!==stem || this._atlasStage.front&&this._atlasStage.owns())return;
-                    if(page==='trip' && this._atlasIntroTimer)return;
+                    if(!this._visible || this._atlasSurface!==stem || this._atlasStage.isInteractive())return;
                     const row=event&&event.row, sections=atlasHome.railTargets(page);
                     if(!Number.isInteger(row)||!sections[row])return;
                     this._atlasAction(sections[row].command);
@@ -1539,7 +1511,7 @@ class WazeClusterApp extends OnlineApp {
                     const name='atlasRange'+stem+'_'+source, control=rhmi.getByName(name);
                     this._components[name]=control;
                     control.on('changed',step=>{
-                        if(!this._visible||this._atlasSurface!==stem||this._atlasStage.front&&this._atlasStage.owns())return;
+                        if(!this._visible||this._atlasSurface!==stem||this._atlasStage.isInteractive())return;
                         const key='cell:'+name+':0:Value';
                         const previous=this._atlasProposals[name];
                         if(step===this._written[key]){
@@ -1569,8 +1541,7 @@ class WazeClusterApp extends OnlineApp {
                     const name='atlasKey'+stem+'_'+i, component=rhmi.getByName(name);
                     this._components[name]=component;
                     const press=()=>{
-                        if(!this._visible || this._atlasSurface!==stem || this._atlasStage.front&&this._atlasStage.owns())return;
-                        if(page === 'trip' && this._atlasIntroTimer) return;
+                        if(!this._visible || this._atlasSurface!==stem || this._atlasStage.isInteractive())return;
                         const target=this._atlasKeys[name];
                         if(target&&target.enabled!==false)this._atlasAction(target.command);
                     };
@@ -1578,7 +1549,7 @@ class WazeClusterApp extends OnlineApp {
                     this._actionById[Number(component.getId())]={name,handler:press};
                     component.on('focus',event=>{
                         const target=this._atlasKeys[name];
-                        if(this._atlasSurface!==stem || !target || this._atlasStage.front&&this._atlasStage.owns())return;
+                        if(this._atlasSurface!==stem || !target || this._atlasStage.isInteractive())return;
                         const focus=event&&(event.focus===undefined?event.value:event.focus);
                         if(isTrue(focus)){
                             this._atlasStage.nativeFocus(target.focusKey||target.command);
@@ -1616,9 +1587,18 @@ class WazeClusterApp extends OnlineApp {
         });
     }
 
-    _atlasVisible(page,edit,visible) {
+    _atlasVisible(page,edit,visible,fromTile) {
         const stem=(edit?'Edit':'')+ATLAS_IDS[page];
-        if (visible && page === 'trip' && !this._visible && this._atlasEntryOpen && this._atlasEntryOpen.cancelled) return;
+        if (visible && page === 'trip') {
+            const entry = this._atlasEntryOpen;
+            if (!this._visible && entry && entry.cancelled) return;
+            if (entry && !fromTile && !entry.cancelled) {
+                entry.nativeVisible = true;
+                if (entry.completed) this._atlasEntryOpen = null;
+            }
+            if (this._visible && this._atlasSurface === stem && this._pages.trip &&
+                this._atlasRequested !== 'trip') return;
+        }
         if(!visible && this._atlasSurface!==stem)return;
         if(!visible || this._atlasSurface!==stem)this._flushAtlasInput();
         if(visible){
@@ -1741,7 +1721,6 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _hideAtlas() {
-        if (this._atlasIntroTimer) this._finishAtlasIntro();
         this._stopAtlasPreview(true);
         Object.values(this._atlasProposals).forEach(proposal=>clearTimeout(proposal.timer));
         this._atlasProposals={};
@@ -1938,7 +1917,7 @@ class WazeClusterApp extends OnlineApp {
             view=atlasHome.model(state,this._packageJson.version,centralScale,phoneMaps.homeStatus(maps));
         }else if(page==='geo'){
             const origin=state&&state.atlasMap&&state.atlasMap.origin;
-            const onStage=this._atlasStage.front&&this._atlasStage.owns();
+            const onStage=this._atlasStage.isInteractive();
             view=this._atlasGeoMap.model(onStage?origin:null);
         }else view=atlasDetail.model(page, {
             state, version:this._packageJson.version, written:this._written, serviceReady:!!state, atlasPanel:this._atlasPanels[page],
@@ -1953,19 +1932,7 @@ class WazeClusterApp extends OnlineApp {
         this._atlasStage.set(page, view, signature);
         const focus = this._atlasStage.focus[page] || (home ? 'tripCamera' : '');
         const images = this._tripImage;
-        const interactive=this._atlasStage.owns()&&this._atlasStage.front;
-        if (home && this._atlasIntroReady) {
-            if (!interactive && !this._atlasStage.blocked) {
-                if (!this._atlasIntroTimer) {
-                    this._atlasIntroTimer = setTimeout(() => {
-                        this._finishAtlasIntro();
-                        this._renderAtlas();
-                    }, ATLAS_ENTRY_GRACE_MS);
-                }
-                return;
-            }
-            this._finishAtlasIntro();
-        }
+        const interactive=this._atlasStage.isInteractive();
         const items=atlasStage.targets(page,view);
         const selector='atlasSection'+stem, sections=atlasHome.railTargets(page);
         this._writeCell(selector,'HeaderText','Раздел','Text');
@@ -2009,8 +1976,19 @@ class WazeClusterApp extends OnlineApp {
         this._setVisibleComp(name,!interactive && images.context===surfaceContext);
         this._setVisibleComp(status,!interactive && images.context!==surfaceContext);
         if(interactive){images.pending=null;return;}
-        images.pending = {page,name,view,focus,stem,status,context:surfaceContext,generation:images.generation,
+        const frame = {page,name,view,focus,stem,status,context:surfaceContext,generation:images.generation,
             key:stem+':'+signature};
+        // Publish the usable native rows even if the summary image cannot upload.
+        if (!this._atlasReady[stem]) {
+            this._prepareAtlasRows(frame)
+                .then(() => {
+                    if (images.generation === frame.generation && this.rhmiApplication.flush) {
+                        return this.rhmiApplication.flush();
+                    }
+                })
+                .catch(error => logger.warn('Atlas rows: ' + error.message));
+        }
+        images.pending = frame;
         this._renderTripImage();
     }
 
@@ -2018,12 +1996,8 @@ class WazeClusterApp extends OnlineApp {
         const images = this._tripImage, rhmi = this.rhmiApplication, pending = images.pending;
         if (images.rendering || !pending || this._shuttingDown || !this._visible ||
             this._shownPage !== pending.page) return;
-        if(typeof rhmi.getResourceBundle !== 'function'){
-            images.pending=null;
-            this._prepareAtlasRows(pending).catch(error=>logger.warn('Atlas rows: '+error.message));
-            return;
-        }
         images.pending = null;
+        if (typeof rhmi.getResourceBundle !== 'function') return;
         if (images.key === pending.key) return;
         let bundle, file;
         images.rendering = Promise.resolve()
@@ -2054,7 +2028,7 @@ class WazeClusterApp extends OnlineApp {
                 images.context = pending.context;
                 if (!this._shuttingDown && this._visible && this._shownPage === pending.page) {
                     const current = images.wantedContext === pending.context && images.generation===pending.generation;
-                    const native=!(this._atlasStage.front&&this._atlasStage.owns());
+                    const native=!(this._atlasStage.isInteractive());
                     this._setVisibleComp(pending.name, native&&current);
                     this._setVisibleComp(pending.status, native&&!current);
                 }
@@ -2089,7 +2063,7 @@ class WazeClusterApp extends OnlineApp {
         if(this._atlasReady[frame.stem])return this._atlasReady[frame.stem];
         const state=frame.stem.indexOf('Edit')===0?this._atlasEditorStates[frame.page]:this._rhmiStates[frame.page];
         const pending=Promise.resolve().then(()=>state.updateResources()).catch(error=>{
-            delete this._atlasReady[frame.stem];
+            if (this._atlasReady[frame.stem] === pending) delete this._atlasReady[frame.stem];
             throw error;
         });
         this._atlasReady[frame.stem]=pending;
@@ -2201,7 +2175,6 @@ class WazeClusterApp extends OnlineApp {
         }
         logger.info(`robertn_waze_cluster shutdown: ${JSON.stringify(reason)}`);
         this._shuttingDown = true;
-        this._finishAtlasIntro();
         this._atlasStage.close();
         clearTimeout(this._cameraCommandTimer); this._cameraCommandTimer=null;
         clearTimeout(this._hideTimer);

@@ -80,84 +80,124 @@ async function lateRenderer() {
     } finally { stage.close(); }
 }
 async function startupEntry() {
-    const h=create(), app=h.app;
-    const frame=h.byName.atlasFrame13;
-    const rows=[h.byName.atlasSection13,h.byName.atlasStatus13]
-        .concat(Object.keys(h.byName).filter(name=>name.startsWith('atlasKey13_')).map(name=>h.byName[name]));
-    let online=false;
+    const h=create(), app=h.app, stage=app._atlasStage;
+    const frame=h.byName.atlasFrame13, selector=h.byName.atlasSection13, status=h.byName.atlasStatus13;
+    let online=false, acknowledge, flushes=0;
     class LateDisplay extends Display {
         static available() { return online; }
     }
-    app._atlasStage.driver=LateDisplay;
-    h.rhmi.flush=()=>Promise.resolve();
-    let entries=0;
-    h.rhmi.openEntryState=()=>{
-        entries++;
-        assert.strictEqual(frame.cells['0:Graphic'],'atlas_entry.png');
-        assert(frame.visible && rows.every(row=>!row.visible),'Mayak is painted before opening the iDrive state');
-        return h.enter(HOME);
-    };
+    stage.driver=LateDisplay;
+    h.rhmi.flush=()=>{flushes++;return Promise.resolve();};
+    h.rhmi.openEntryState=()=>new Promise(resolve=>{acknowledge=resolve;});
     try {
         await app._setupRhmi();
-        await app._prepareAtlasEntry(); // registration preloads the first entry
-        await app._onEntryPointExecute('mayak');
-        assert(app._atlasIntroTimer && !app._atlasStage.gpu);
-        const intro=app._atlasIntroTimer;
-        await new Promise(resolve=>setTimeout(resolve,800)); // beyond the previous grace period
+        const pending=app._onEntryPointExecute('mayak');
+        assert.strictEqual(stage.page,'trip','the tile prepares home before OPEN is acknowledged');
+        assert(selector.visible && status.visible && !frame.visible,'home starts as a usable native page');
+        assert(!stage.gpu);
+        slot(h,'tripDiagnostics').emit('focus',{focus:true});
+        assert.strictEqual(stage.focus.trip,'tripDiagnostics');
+        await tick();
+        assert(acknowledge && flushes>0 && h.byName[HOME].resources>0,
+            'native rows reach RHMI without an OPEN response, renderer or PNG');
         h.rhmi.emit('restoreHmi');
-        assert.strictEqual(app._atlasIntroTimer,intro,'manager restore keeps the startup handoff');
-        assert(frame.visible && rows.every(row=>!row.visible),'native list stays hidden while waiting');
+        assert(selector.visible && slot(h,'tripCamera').visible,'manager restore keeps home usable');
+        h.byName[HOME].emit('visible',{visible:true});
+        assert.strictEqual(stage.focus.trip,'tripDiagnostics','the native echo preserves the current focus');
+
         online=true;
         await new Promise(resolve=>setTimeout(resolve,275));
-        const display=app._atlasStage.gpu;
+        const display=stage.gpu;
         verifyEdges(display);
-        assert(frame.visible && rows.every(row=>!row.visible),'connection is insufficient without fullscreen acknowledgement');
+        display.emit('tick');
+        assert(selector.visible && status.visible && !display.grabbing,
+            'ready and tick leave the native controls active');
         display.front(true);
-        assert(!app._atlasIntroTimer && !frame.visible,'fullscreen takes over immediately');
-        assert(rows.every(row=>!row.visible));
+        assert(!selector.visible && !status.visible && !frame.visible,'confirmed fullscreen takes over');
         assert(display.visible && display.grabbing);
+        assert.strictEqual(stage.focus.trip,'tripDiagnostics','fullscreen keeps the native focus');
 
-        await h.back();
-        app._setVisible(false);
-        await app._onEntryPointExecute('mayak');
-        assert.strictEqual(entries,2);
-        assert(frame.visible && rows.every(row=>!row.visible),'reopening preloads the same artwork');
-        await new Promise(resolve=>setTimeout(resolve,3050));
-        assert(!app._atlasIntroTimer);
-        assert(h.byName.atlasSection13.visible && h.byName.atlasStatus13.visible,'usable BMW fallback if fullscreen never confirms');
+        display.front(false);
         press(h,'tripCamera');
-        assert.strictEqual(app._shownPage,'cameraDetail');
+        assert.strictEqual(app._shownPage,'cameraDetail','the native key works while OPEN is still pending');
+        acknowledge();
+        await pending;
+        assert.strictEqual(app._shownPage,'cameraDetail','a completed OPEN cannot reset later navigation');
     } finally {
-        app._finishAtlasIntro();
-        app._atlasStage.close();
+        stage.close();
         h.close();
     }
 }
+
+async function failedStartupEntry() {
+    for (const open of [undefined, () => Promise.reject(new Error('OPEN failed'))]) {
+        const h=create(), app=h.app, stage=app._atlasStage;
+        stage.driver={available:()=>false};
+        h.rhmi.openEntryState=open;
+        try {
+            await app._setupRhmi();
+            const pending=app._onEntryPointExecute('mayak');
+            assert(h.byName.atlasSection13.visible && slot(h,'tripCamera').enabled);
+            await pending;
+            assert.deepStrictEqual(h.rhmi.opened,[HOME],'the mapped home is opened by name after a failed OPEN');
+            h.byName.atlasSection13.pick(sectionRow('diagnostics'));
+            assert.strictEqual(app._shownPage,'diagnostics');
+        } finally {
+            stage.close();
+            h.close();
+        }
+    }
+}
+
+async function foregroundStartup() {
+    const h=create(), app=h.app, stage=app._atlasStage;
+    stage.driver={available:()=>false};
+    app.startReason='ENTRY_POINT';
+    app.getAppId=()=>h.manifest.id;
+    app._profiles.start=app._gpsBridge.start=app._speedBridge.start=()=>{};
+    app._navigationBridge.start=app._holdBridge.start=app._gongPlayer.probe=()=>{};
+    app._setupLanguage=app._registerEntryPoints=app.initialized=()=>Promise.resolve();
+    try {
+        await app._appInitialized();
+        assert(stage.page==='trip' && slot(h,'tripCamera').visible,
+            'a confirmed foreground start without a recorded tile UUID still prepares home');
+        press(h,'tripCamera');
+        assert.strictEqual(app._shownPage,'cameraDetail');
+    } finally {
+        stage.close();
+        h.close();
+    }
+}
+
 async function cancelledStartupEntry() {
     const h=create(), app=h.app;
     const stage=app._atlasStage;
-    h.rhmi.flush=()=>Promise.resolve();
+    stage.driver={available:()=>false};
     let acknowledge;
     h.rhmi.openEntryState=()=>new Promise(resolve=>{acknowledge=resolve;});
     try {
         await app._setupRhmi();
-        await app._prepareAtlasEntry();
         const pending=app._onEntryPointExecute('mayak');
         await tick();
-        assert(acknowledge,'the native OPEN was submitted');
+        assert(acknowledge && stage.socketProbe,'the native OPEN and renderer discovery have started');
         app.emit('changeVisibility',{visible:false});
         h.byName[HOME].emit('visible',{visible:true});
         acknowledge();
         await pending;
-        assert(!app._visible && !stage.page,'an old native OPEN cannot restore Mayak over another BMW app');
+        assert(!app._visible && !stage.page && !stage.socketProbe,
+            'an old native OPEN cannot restore Mayak or probe the renderer over another BMW app');
         h.byName[HOME].emit('visible',{visible:true});
         assert(!app._visible,'late RHMI visibility after the OPEN acknowledgement is also ignored');
 
         h.rhmi.openEntryState=()=>Promise.resolve();
         await app._onEntryPointExecute('mayak');
-        assert(app._visible && stage.page==='trip','an explicit re-entry works even without a native visibility event');
+        assert(app._visible && stage.page==='trip' && h.byName.atlasSection13.visible,
+            'explicit re-entry works without a native visibility event');
+        app.emit('changeVisibility',{visible:false});
+        h.byName[HOME].emit('visible',{visible:true});
+        assert(!app._visible && !stage.page,
+            'leaving after the OPEN response also invalidates a visibility event still in transit');
     } finally {
-        app._finishAtlasIntro();
         stage.close();
         h.close();
     }
@@ -224,10 +264,14 @@ async function graphics() {
         assert.strictEqual(display.visible,false);
         assert.strictEqual(stage.page,null);
         await h.enter(HOME);
+        display.front(false);
         display.front(true);
-        for(const [w,h] of [[1280,480],[1440,540],[1440,720],[1920,720]]){
-            display.resize(w,h);
-            assert(stage.owns() && stage.front);
+        for(const [w,height] of [[1280,480],[1440,540],[1440,720],[1920,720]]){
+            display.resize(w,height);
+            assert(stage.owns() && !stage.isInteractive() && slot(h,'tripCamera').visible);
+            display.front(false);
+            display.front(true);
+            assert(stage.isInteractive());
             delete app._lastPress[maps.command]; // independent drive cycles within a fast test
             verifyEdges(display);
             display.tap(maps);
@@ -246,7 +290,9 @@ async function graphics() {
         assert.deepStrictEqual(display.rects,[]);
         assert(slot(h,'tripCamera').visible,'native controls recover on invalid dimensions');
         display.resize(1920,720);
-        assert(stage.front && display.grabbing && !slot(h,'tripCamera').visible);
+        display.front(false);
+        display.front(true);
+        assert(stage.isInteractive() && display.grabbing && !slot(h,'tripCamera').visible);
         display.info.controller=false;
         assert.strictEqual(stage.owns(),false);
     } finally {app._atlasStage.close();h.close();}
@@ -268,10 +314,9 @@ async function native(order) {
         h.rhmi.openEntryState=()=>Promise.resolve(); // active tile: no repeated HMI visible signal
         await app._onEntryPointExecute('native-tile');
         assert.strictEqual(app._atlasSurface,currentFrame);
-        assert(app._atlasIntroTimer,'reselecting keeps the graphical startup path');
-        app._finishAtlasIntro();
-        app._renderAtlas();
         assert.strictEqual(h.byName.atlasStatus13.visible,true,'status is visible before a PNG arrives');
+        await app._openCameraPage('trip');
+        assert.strictEqual(app._atlasRequested,null,'an intentional in-app Home reselect consumes the native confirmation');
         const cam=press(h,'tripCamera');
         h.rhmi.emit('userEvent',{eventType:'ACTION',sourceId:cam.id});
         assert.strictEqual(h.current(),'ST_OnlineApps_StrelkaCamera');
@@ -356,6 +401,8 @@ async function slidersAndSections(){
         assert.strictEqual(stage.sliderPreview,null,'old touch is cancelled when the display changes size');
         display.point(3,bar.track.x+bar.track.w,top);
         assert(!h.commands.some(cmd=>cmd.cmd==='card-layout'),'a finger released after a resize cannot commit the old drag');
+        display.front(false);
+        display.front(true);
         display.point(1,start,top); display.point(3,1600,top);
         const changes=h.commands.filter(cmd=>cmd.cmd==='card-layout');
         assert.strictEqual(changes.length,1);
@@ -556,6 +603,8 @@ async function phoneMapControls() {
 async function run() {
     await lateRenderer();
     await startupEntry();
+    await failedStartupEntry();
+    await foregroundStartup();
     await cancelledStartupEntry();
     await phoneMapControls();
     await graphics();

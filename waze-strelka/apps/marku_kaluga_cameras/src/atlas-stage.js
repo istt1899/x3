@@ -161,7 +161,8 @@ class Stage {
         this.socketProbe=null;
         this.gpu=null;this.page=null;this.view=null;this.focus={};this.contentFocus={};this.key=null;this.pressed=null;
         this.hold=null;
-        this.sliderPreview=null;this.drag=null;this.nudge=null;this.nudgeTimer=null;this.lastCcu=null;this.placement=null;this.blocked=false;this.dirty=false;this.front=false;this.confirmedFront=false;
+        this.sliderPreview=null;this.drag=null;this.nudge=null;this.nudgeTimer=null;this.lastCcu=null;this.placement=null;this.blocked=false;this.dirty=false;
+        this.front=false;this.confirmedFront=false;this.viewport=null;this.awaitHidden=false;
     }
     set(page,view,signature) {
         const changed=this.page!==page;
@@ -196,25 +197,31 @@ class Stage {
             if(this.page)this.invalidate();
         });
         gpu.on('tick',()=>{
-            if(this.dirty || (this.page && !sameSize(this.placement,gpu.screen)))this.present();
+            const resized=this.page && !sameSize(this.placement,gpu.screen);
+            if(this.dirty || resized)this.present();
+            if(resized && this.placement)this.invalidate();
         });
         gpu.on('state',s=>{
-            const previous=this.front;
-            this.confirmedFront=!!(s.front&&s.onScreen);
-            this.front=!!(this.page&&this.confirmedFront);
-            if(!this.front){this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;gpu.grab(false);if(previous)this.onFocus(null);}
-            else if(this.owns()){
+            const previous=this.isInteractive();
+            if(!s.onScreen)this.awaitHidden=false;
+            this.confirmedFront=!!(this.page&&gpu.visible&&s.front&&s.onScreen&&!this.awaitHidden);
+            this.front=!!(this.confirmedFront&&sameSize(this.placement,gpu.screen));
+            if(!this.front){
+                this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;gpu.grab(false);
+                if(previous)this.onFocus(null);
+            }else if(this.owns()){
                 gpu.grab(true);
                 const selected=this.selected(targets(this.page,this.view));
                 this.onFocus(selected&&selected.command);
             }
-            if(previous!==this.front)this.invalidate();
+            if(previous!==this.isInteractive())this.invalidate();
         });
         gpu.on('touch',(phase,x,y)=>{
+            if(!this.isInteractive())return;
             const area=this.placement;
-            if(sameSize(area,gpu.screen))this.touch(phase,x*width/area.w,y*height/area.h);
+            this.touch(phase,x*width/area.w,y*height/area.h);
         });
-        gpu.on('ccu',v=>this.controller(v));
+        gpu.on('ccu',v=>{if(this.isInteractive())this.controller(v);});
         gpu.on('closed',()=>{this.forgetForeground();this.release();this.blocked=true;this.invalidate();});
         gpu.on('close',()=>{this.forgetForeground();this.release();this.invalidate();});
         gpu.connect();
@@ -222,9 +229,13 @@ class Stage {
     owns() {
         const g=this.gpu;
         return !!(this.page && !this.blocked && g && g.ready && g.native &&
-            g.touch && g.info && g.info.touch && g.info.controller && g.info.frontGate && g.screen &&
-            Number.isInteger(g.screen.w) && g.screen.w>0 && g.screen.w<=0x7fffffff &&
-            Number.isInteger(g.screen.h) && g.screen.h>0 && g.screen.h<=0x7fffffff);
+            g.touch && g.info && g.info.layer!==false && g.info.touch && g.info.controller && g.info.frontGate && g.screen &&
+            Number.isInteger(g.screen.w) && g.screen.w>0 && g.screen.w<=4096 &&
+            Number.isInteger(g.screen.h) && g.screen.h>0 && g.screen.h<=4096);
+    }
+    isInteractive() {
+        const gpu=this.gpu;
+        return this.owns() && this.front && gpu.visible && !!gpu.grabbing && sameSize(this.placement,gpu.screen);
     }
     selected(items) {
         return items.find(t=>(t.focusKey||t.command)===this.focus[this.page]&&t.enabled!==false)||items.find(t=>t.enabled!==false);
@@ -232,14 +243,21 @@ class Stage {
     present() {
         const gpu=this.gpu;
         if(!this.owns()){
-            if(this.placement){this.release();this.invalidate();}
+            if(this.placement){this.forgetForeground();this.release();this.invalidate();}
             return;
         }
         const screen=gpu.screen;
         if(!sameSize(this.placement,screen)){
+            if(this.viewport && !sameSize(this.viewport,screen)){
+                this.forgetForeground();
+                gpu.grab(false);
+                gpu.claim([]);
+                gpu.show(false);
+            }
             this.finishNudge(false);
             this.cancelTouch(false);
             this.placement={x:0,y:0,w:screen.w,h:screen.h,scale:1,ox:0,oy:0};
+            this.viewport=this.placement;
             gpu.place(this.placement);
             this.front=this.confirmedFront;
         }
@@ -251,8 +269,9 @@ class Stage {
             sliderPreview:this.sliderPreview, holding:this.hold && this.hold.command
         }) : this.view;
         sceneAtSize(frame,this.page,shown,selected&&(selected.focusKey||selected.command),screen.w,screen.h);
-        gpu.show(true);gpu.frame(frame);
+        gpu.frame(frame);
         gpu.claim([{x:0,y:0,w:screen.w,h:screen.h}]);
+        gpu.show(true);
         if(this.front){
             gpu.grab(true);
             if(selected&&selected.kind!=='section')this.contentFocus[this.page]=selected.focusKey||selected.command;
@@ -400,7 +419,18 @@ class Stage {
         if(command.indexOf('atlasNav:')!==0)this.contentFocus[this.page]=command;
         if(this.owns())this.present();
     }
-    forgetForeground() { this.cancelHold(false);this.confirmedFront=false;this.front=false; }
+    forgetForeground() {
+        const gpu=this.gpu;
+        // X_STATE has no frame or viewport id. On the same socket, wait for
+        // SHOW(false) before accepting a new on-screen event after a reset.
+        if(!gpu || !gpu.ready)this.awaitHidden=false;
+        else if(gpu.visible && this.confirmedFront)this.awaitHidden=true;
+        const previous=this.front;
+        this.cancelHold(false);
+        this.confirmedFront=false;
+        this.front=false;
+        if(previous)this.onFocus(null);
+    }
     release() {
         clearTimeout(this.socketProbe);
         this.socketProbe=null;

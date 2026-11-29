@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+
+const assert = require('assert');
+const EventEmitter = require('events');
+const { Stage, width, height, targets } = require('../src/atlas-stage.js');
+const home = require('../src/atlas-home.js');
+
+const kit = '../' + require('../mgu-app.json').tree + '/javascript/atlas-kit/';
+const { RenderClient } = require(kit + 'renderd');
+
+class Display extends EventEmitter {
+    static available() { return true; }
+    constructor() {
+        super();
+        this.info = {layer: true, touch: true, controller: true, frontGate: true};
+        this.native = this.touch = true;
+        this.screen = {w: 1920, h: 720};
+        this.commands = [];
+    }
+    connect() { this.ready = true; this.emit('ready'); }
+    close() { this.ready = false; }
+    place(box) { this.commands.push('place'); this.box = box; }
+    show(on) { this.commands.push(on ? 'show' : 'hide'); this.visible = on; }
+    claim(rects) { this.commands.push(rects.length ? 'claim' : 'unclaim'); this.rects = rects; }
+    grab(on) { this.commands.push(on ? 'grab' : 'ungrab'); this.grabbing = on; }
+    frame(recorder) { this.commands.push('frame'); this.recorder = recorder; }
+    state(onScreen, front = onScreen) { this.emit('state', {onScreen, front}); }
+    resize(w, h) { this.screen = {w, h}; this.emit('ready'); }
+    point(phase, target) {
+        this.emit('touch', phase, (target.x + 8) * this.screen.w / width, (target.y + 8) * this.screen.h / height);
+    }
+    tap(target) { this.point(1, target); this.point(3, target); }
+}
+
+function stageHandoff() {
+    const actions = [];
+    const stages = [];
+    const stage = new Stage(null, action => actions.push(action), () => stages.push(stage.isInteractive()), Display);
+    const model = home.model(null);
+    const target = targets('trip', model)[0];
+    try {
+        stage.set('trip', model, 'home');
+        const display = stage.gpu;
+        assert.strictEqual(stage.owns(), true);
+        assert.deepStrictEqual(display.commands.slice(0, 4), ['place', 'frame', 'claim', 'show']);
+        assert.strictEqual(stage.isInteractive(), false, 'socket readiness preserves RHMI input');
+        display.emit('tick');
+        assert.strictEqual(stage.isInteractive(), false, 'an unsolicited TICK proves no ownership');
+        display.state(false, true);
+        display.tap(target);
+        assert.deepStrictEqual(actions, [], 'foreground alone does not deliver touch');
+        display.state(true);
+        assert.strictEqual(stage.isInteractive(), true);
+        display.tap(target);
+        assert.deepStrictEqual(actions, [target.command]);
+
+        display.point(1, target);
+        display.commands.length = 0;
+        display.resize(1440, 540);
+        assert.strictEqual(stage.isInteractive(), false, 'the previous viewport loses input on resize');
+        assert.strictEqual(stages[stages.length - 1], false, 'RHMI gets the fallback immediately after resize');
+        assert.deepStrictEqual(display.commands.slice(0, 7), ['ungrab', 'unclaim', 'hide', 'place', 'frame', 'claim', 'show']);
+        assert.deepStrictEqual(display.box, {x: 0, y: 0, w: 1440, h: 540, scale: 1, ox: 0, oy: 0});
+        assert.deepStrictEqual(display.rects, [{x: 0, y: 0, w: 1440, h: 540}]);
+        assert.deepStrictEqual([display.recorder.w, display.recorder.h], [1440, 540]);
+        display.state(true);
+        display.tap(target);
+        assert.strictEqual(actions.length, 1, 'a delayed positive state cannot confirm the resized viewport');
+        display.state(false, true);
+        display.state(true);
+        display.point(3, target);
+        assert.strictEqual(actions.length, 1, 'a finger released after resize cannot activate an old hit target');
+        display.tap(target);
+        assert.strictEqual(actions.length, 2, 'a complete new gesture uses the same size as the new frame');
+
+        stage.forgetForeground();
+        stage.set(null, null, null);
+        stage.forgetForeground(); // duplicate app-hidden callback before the renderer responds
+        display.state(true);
+        stage.set('trip', model, 'reopen');
+        display.state(true);
+        assert.strictEqual(stage.isInteractive(), false, 'old confirmation cannot take input on re-entry');
+        display.state(false);
+        display.state(true);
+        assert.strictEqual(stage.isInteractive(), true);
+
+        display.resize(4097, 720);
+        assert.strictEqual(stage.owns(), false, 'rejected PLACE dimensions cannot claim input');
+        assert.strictEqual(stage.isInteractive(), false);
+        assert.deepStrictEqual(display.rects, []);
+    } finally {
+        stage.close();
+    }
+}
+
+function packet(type, words) {
+    const buffer = Buffer.alloc(8 + words.length * 4);
+    buffer.writeUInt32LE(type, 0);
+    buffer.writeUInt32LE(words.length * 4, 4);
+    words.forEach((word, i) => buffer.writeUInt32LE(word, 8 + i * 4));
+    return buffer;
+}
+
+function layerNegotiation() {
+    for (const mode of [0, 1, 2, 3]) {
+        const log = { info() {} };
+        const client = new RenderClient('test', log, {native: true});
+        const sent = [];
+        client._write = buffer => sent.push(buffer.readUInt32LE(0));
+        client._data(Buffer.concat([packet(0x4d520101, [1, mode, 7]), packet(101, [1, 1920, 720, 1])]));
+        assert.strictEqual(client.ready, true);
+        assert.strictEqual(client.info.layer, !!(mode & 1));
+        assert.deepStrictEqual(sent, mode & 1 ? [0x4d520001] : []);
+    }
+}
+
+stageHandoff();
+layerNegotiation();
+console.log('PASS Mayak display handoff: layer negotiation, viewport and input ownership, stale foreground and gestures');

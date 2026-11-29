@@ -42,14 +42,16 @@ const SETUP_RETRY_MS = 10000;
 const SETUP_RETRY_MAX_MS = 300000;
 const REPLY_MS = 3000;
 const RETRY_MS = 60000;
-/* how long a short render connection stays for its commands */
-const RENDER_HOLD_MS = 800;
 const IFACE = 'de.bmw.infotainment.personalization.SessionManager';
 const INSTANCE = 'de.bmw.infotainment.personalization.SessionManager';
 const FIELD = 'currentUserAccountReference';
 /* patchd's PROFILE_ID: what an id may be before it is used as a key */
 const PROFILE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@+={}-]{0,127}$/;
 const NONE = null;
+
+const isOutputSetting = (value) => value === 0 || value === 1;
+const isRendererStatus = (status) => !!status && status.ev === 'status' &&
+    !(status.state === 'error' && status.reason === 'busy');
 
 function within(p, ms, what) {
     return new Promise((resolve, reject) => {
@@ -214,6 +216,8 @@ class ProfileSync extends EventEmitter {
         this._timer = null;
         this._stopped = true;
         this._outputCheckRevision = 0;
+        this._savedMapSettings = null;
+        this._restoreLayout = false;
         if (this._control) {
             this._control.on('render-connect', () => this._requestOutputCheck());
             this._control.on('output-recheck', () => this._requestOutputCheck());
@@ -295,7 +299,7 @@ class ProfileSync extends EventEmitter {
 
     _poll() {
         Promise.resolve().then(async () => {
-            if (this._shouldCheckHudPriority()) await this._restoreOutputs();
+            await this._checkRenderer();
             return this._read();
         }).then((id) => {
             const agreed = id === NONE || id === this._seen;
@@ -347,10 +351,12 @@ class ProfileSync extends EventEmitter {
                         this._log.info(`driver profile: ${r.own ? 'its own' : 'the shared'} map settings${r.changed ? ', applied' : ''}`);
                         const settings = r.settings;
                         const superseded = this._control && (revision === null || this._control.mapOutputSnapshot() !== revision);
-                        if (this._control && !superseded) this._control.noteMapSettings(settings);
-                        if (r.changed && settings && !superseded) {
-                            this._toRender(settings);
-                        } else if ((this._checkOutputs || (settings && settings.hud_keep_shown === 1)) && msg.cmd === 'profile') {
+                        if (!superseded) {
+                            this._savedMapSettings = settings;
+                            if (this._control) this._control.noteMapSettings(settings);
+                        }
+                        if (r.changed && settings) this._restoreLayout = true;
+                        if (this._restoreLayout || this._checkOutputs || (settings && settings.hud_keep_shown === 1)) {
                             const restored = await this._restoreOutputs(settings, revision);
                             if (checkRevision === this._outputCheckRevision) this._checkOutputs = !restored;
                         }
@@ -389,88 +395,92 @@ class ProfileSync extends EventEmitter {
         return p;
     }
 
-    /* The native renderer writes a status on start and at each change, so
-     * the same status can stay on disk while the renderer is working. */
-    _shouldCheckHudPriority() {
+    /* A snapshot signals background drift. Commands use a live reply, and a
+     * stable snapshot can stay on disk for the lifetime of the renderer. */
+    async _checkRenderer() {
         const control = this._control;
         if (control && control.render.connected()) {
-            return !!control.renderStatus && control.renderStatus.hud_keep_shown === 1;
+            if (control.renderStatus && control.renderStatus.hud_keep_shown === 1) await this._restoreOutputs();
+            return;
         }
+        let status;
         try {
-            const status = JSON.parse(fs.readFileSync(this._renderStatusPath, 'utf8'));
-            if (status.ev === 'status' && (status.hud_keep_shown === 0 || status.hud_keep_shown === 1)) {
-                this._nextRenderProbe = 0;
-                return status.hud_keep_shown === 1;
-            }
+            status = JSON.parse(fs.readFileSync(this._renderStatusPath, 'utf8'));
         } catch (e) { /* Older renderers can run without a readable snapshot. */ }
+
         const now = Date.now();
-        if (now < this._nextRenderProbe) return false;
-        this._nextRenderProbe = now + this._renderProbeMs;
-        return true;
+        if (isRendererStatus(status) && isOutputSetting(status.cluster) && isOutputSetting(status.hud)) {
+            if (now >= this._nextRenderProbe && this._observeOutputs(status)) {
+                this._nextRenderProbe = now + this._renderProbeMs;
+            }
+            if (status.hud_keep_shown === 1) await this._restoreOutputs();
+            return;
+        }
+        if (now >= this._nextRenderProbe) {
+            this._nextRenderProbe = now + this._renderProbeMs;
+            await this._restoreOutputs();
+        }
     }
 
-    /* A missing settings argument checks only the priority flag. Saved
-     * output choices are reconciled on startup, reconnect or profile change. */
+    _observeOutputs(status) {
+        const settings = this._savedMapSettings;
+        if (this._checkOutputs || !settings) return false;
+        const drift = ['cluster', 'hud'].some((display) => isOutputSetting(settings[display]) &&
+            isOutputSetting(status[display]) && status[display] !== settings[display]);
+        if (drift) this._requestOutputCheck();
+        return drift;
+    }
+
+    /* Check HUD priority without an account. Profile replies supply the
+     * saved destinations, and both are confirmed through live renderer status. */
     async _restoreOutputs(settings, revision) {
         const control = this._control;
-        const known = (value) => value === 0 || value === 1;
         if (this._stopped) return true;
-        const busy = (status) => status.ev === 'status' && status.state === 'error' && status.reason === 'busy';
         const order = settings && settings.hud && !settings.cluster ? ['hud', 'cluster'] : ['cluster', 'hud'];
         let sent = false;
         const reconcile = (status, send) => {
             if (this._stopped) return true;
-            if (!status || status.ev !== 'status' || busy(status)) return false;
+            if (!isRendererStatus(status)) return false;
+            if (!settings) this._observeOutputs(status);
             const superseded = settings && control && (revision === null || control.mapOutputSnapshot() !== revision);
-            const changes = settings && !superseded
-                ? order.filter((display) => known(status[display]) && known(settings[display]) && status[display] !== settings[display])
+            const pending = settings && !superseded
+                ? order.filter((display) => isOutputSetting(settings[display]) && status[display] !== settings[display])
                 : [];
+            const changes = pending.filter((display) => isOutputSetting(status[display]));
+            const layout = settings && !superseded && this._restoreLayout;
             const hudCoversStock = status.hud_keep_shown === 1;
-            if (!changes.length && !hudCoversStock) return !superseded;
-            if (!sent) {
+            if (!pending.length && !layout && !hudCoversStock) return !superseded;
+            if (!sent && (changes.length || hudCoversStock || (layout && pending.length === changes.length))) {
                 sent = true;
                 if (hudCoversStock) {
                     this._priorityNeedsSave = true;
                     this._log.info('navigation HUD was covering BMW pop-ups; restoring priority');
-                    send({ cmd: 'hud', hud_keep_shown: '0' });
                 }
-                for (const display of changes) send({ cmd: display, on: String(settings[display]) });
+                if (layout && pending.length === changes.length) {
+                    this._restoreLayout = false;
+                    const commands = renderMapSettings(settings);
+                    if (hudCoversStock) commands[commands.length - 1].hud_keep_shown = '0';
+                    commands.forEach(send);
+                } else {
+                    if (hudCoversStock) send({ cmd: 'hud', hud_keep_shown: '0' });
+                    for (const display of changes) send({ cmd: display, on: String(settings[display]) });
+                }
             }
-            return false; // wait for the renderer to report the requested state
+            return false;
         };
         if (control && control.render.connected()) {
             return reconcile(control.renderStatus, (cmd) => control.render.send(cmd));
         }
-        // With the settings page closed, use the renderer's initial status.
-        // If the page opens meanwhile, let its connection take over on the next poll.
+        // A foreground connection can take over while this short probe is in flight.
         let pageOpened = false;
         const reply = await askOnce(this._renderPath, null, (status, socket) => {
             pageOpened = control && control.render.connected();
-            return pageOpened || busy(status) || reconcile(status, (cmd) => socket.write(JSON.stringify(cmd) + '\n'));
+            return pageOpened || (status.ev === 'status' && !isRendererStatus(status)) ||
+                reconcile(status, (cmd) => socket.write(JSON.stringify(cmd) + '\n'));
         }, this._replyMs);
-        return !!reply && !pageOpened && !busy(reply);
+        return !pageOpened && isRendererStatus(reply);
     }
 
-    /* The render to the settings in effect: a display turned on first, so a
-     * switch from one display to the other never passes through neither,
-     * then the HUD's size and place. Let BMW's pop-ups take priority. */
-    _toRender(s) {
-        const cmds = renderMapSettings(s);
-        const c = this._control;
-        if (c && c.render && c.render.connected()) {
-            cmds.forEach((m) => c.render.send(m));
-            return;
-        }
-        /* the render down or owned by another: its next start reads the saved settings */
-        const sock = net.connect(this._renderPath);
-        const end = setTimeout(() => sock.destroy(), RENDER_HOLD_MS * 3);
-        sock.on('connect', () => {
-            cmds.forEach((m) => sock.write(JSON.stringify(m) + '\n'));
-            setTimeout(() => sock.end(), RENDER_HOLD_MS);
-        });
-        sock.on('error', () => {});
-        sock.on('close', () => clearTimeout(end));
-    }
 }
 
 module.exports = { ProfileSync, sessionReader, IFACE, INSTANCE, FIELD, POLL_MS };
