@@ -19,6 +19,7 @@ const {Recorder,setImage}=require(path.join(kit,'record.js'));
 const {RenderClient}=require(path.join(kit,'renderd.js'));
 const width=1600,height=520;
 const summaryHeight=240;
+const RENDER_DEADLINE_MS=1500;
 function drawPng(draw,frameHeight) {
     const canvas=new Canvas(width,frameHeight||height);
     draw(canvas);
@@ -159,6 +160,8 @@ class Stage {
         this.log=log;this.invoke=invoke;this.invalidate=invalidate;this.driver=driver||RenderClient;
         this.onFocus=onFocus||(()=>{});this.onPropose=onPropose||(()=>{});
         this.socketProbe=null;
+        this.renderDeadline=null;
+        this.rendererStalled=false;
         this.gpu=null;this.page=null;this.view=null;this.focus={};this.contentFocus={};this.key=null;this.pressed=null;
         this.hold=null;
         this.sliderPreview=null;this.drag=null;this.nudge=null;this.nudgeTimer=null;this.lastCcu=null;this.placement=null;this.blocked=false;this.dirty=false;
@@ -179,8 +182,11 @@ class Stage {
         if(this.gpu && (changed||signature!==this.key||!sameSize(this.placement,this.gpu.screen)))this.present();
         this.key=signature;
     }
+    beginVisit() {
+        this.rendererStalled=false;
+    }
     findRenderer() {
-        if(this.gpu || this.socketProbe || !this.page)return;
+        if(this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
         if(this.driver.available()){this.connect();return;}
         this.socketProbe=setTimeout(()=>{
             this.socketProbe=null;
@@ -192,16 +198,20 @@ class Stage {
         const gpu=new this.driver('marku_kaluga_cameras',this.log,{native:true});
         this.gpu=gpu;
         gpu.on('ready',()=>{
+            if(gpu!==this.gpu)return;
             this.lastCcu=null;
             this.present();
             if(this.page)this.invalidate();
         });
         gpu.on('tick',()=>{
+            if(gpu!==this.gpu)return;
+            if(this.front)this.clearRenderDeadline();
             const resized=this.page && !sameSize(this.placement,gpu.screen);
             if(this.dirty || resized)this.present();
             if(resized && this.placement)this.invalidate();
         });
         gpu.on('state',s=>{
+            if(gpu!==this.gpu)return;
             const previous=this.isInteractive();
             if(!s.onScreen)this.awaitHidden=false;
             this.confirmedFront=!!(this.page&&gpu.visible&&s.front&&s.onScreen&&!this.awaitHidden);
@@ -214,16 +224,24 @@ class Stage {
                 const selected=this.selected(targets(this.page,this.view));
                 this.onFocus(selected&&selected.command);
             }
+            if(this.front && !gpu.waiting)this.clearRenderDeadline();
+            else this.watchRenderer(gpu);
             if(previous!==this.isInteractive())this.invalidate();
         });
         gpu.on('touch',(phase,x,y)=>{
-            if(!this.isInteractive())return;
+            if(gpu!==this.gpu || !this.isInteractive())return;
             const area=this.placement;
             this.touch(phase,x*width/area.w,y*height/area.h);
         });
-        gpu.on('ccu',v=>{if(this.isInteractive())this.controller(v);});
-        gpu.on('closed',()=>{this.forgetForeground();this.release();this.blocked=true;this.invalidate();});
-        gpu.on('close',()=>{this.forgetForeground();this.release();this.invalidate();});
+        gpu.on('ccu',v=>{if(gpu===this.gpu && this.isInteractive())this.controller(v);});
+        gpu.on('closed',()=>{
+            if(gpu!==this.gpu)return;
+            this.forgetForeground();this.release();this.blocked=true;this.invalidate();
+        });
+        gpu.on('close',()=>{
+            if(gpu!==this.gpu)return;
+            this.forgetForeground();this.release();this.invalidate();
+        });
         gpu.connect();
     }
     owns() {
@@ -239,6 +257,26 @@ class Stage {
     }
     selected(items) {
         return items.find(t=>(t.focusKey||t.command)===this.focus[this.page]&&t.enabled!==false)||items.find(t=>t.enabled!==false);
+    }
+    clearRenderDeadline() {
+        clearTimeout(this.renderDeadline);
+        this.renderDeadline=null;
+    }
+    watchRenderer(gpu) {
+        if(this.renderDeadline || !gpu.visible || (this.front && !gpu.waiting))return;
+        this.renderDeadline=setTimeout(()=>{
+            this.renderDeadline=null;
+            if(gpu!==this.gpu || !this.page || !gpu.visible || (this.front && !gpu.waiting))return;
+            // PLACE and SHOW may also produce TICK. Only X_STATE says that
+            // the compositor has shown us and we can take over from RHMI.
+            this.rendererStalled=true;
+            if(this.log)this.log.warn('Mayak: renderer stalled, keeping iDrive controls');
+            this.forgetForeground();
+            this.release();
+            this.disconnectRenderer();
+            this.invalidate();
+        },RENDER_DEADLINE_MS);
+        if(this.renderDeadline.unref)this.renderDeadline.unref();
     }
     present() {
         const gpu=this.gpu;
@@ -261,7 +299,7 @@ class Stage {
             gpu.place(this.placement);
             this.front=this.confirmedFront;
         }
-        if(gpu.waiting){this.dirty=true;return;}
+        if(gpu.waiting){this.dirty=true;this.watchRenderer(gpu);return;}
         this.dirty=false;
         const items=targets(this.page,this.view), selected=this.selected(items);
         const frame=new Recorder(screen.w,screen.h);
@@ -272,6 +310,7 @@ class Stage {
         gpu.frame(frame);
         gpu.claim([{x:0,y:0,w:screen.w,h:screen.h}]);
         gpu.show(true);
+        this.watchRenderer(gpu);
         if(this.front){
             gpu.grab(true);
             if(selected&&selected.kind!=='section')this.contentFocus[this.page]=selected.focusKey||selected.command;
@@ -434,11 +473,29 @@ class Stage {
     release() {
         clearTimeout(this.socketProbe);
         this.socketProbe=null;
-        const gpu=this.gpu;if(gpu){if(gpu.ready)gpu.claim([]);gpu.grab(false);gpu.show(false);}
+        this.clearRenderDeadline();
+        const gpu=this.gpu;
+        if(gpu){
+            if(gpu.ready)gpu.claim([]);
+            gpu.grab(false);
+            gpu.show(false);
+            // A hidden surface can stop producing TICK. Discard a pending
+            // frame instead of keeping its backpressure across a SHOW.
+            if(gpu.waiting)this.disconnectRenderer();
+        }
         this.lastCcu=null;this.finishNudge(false);this.cancelTouch(false);this.placement=null;this.dirty=false;this.front=false;
     }
+    disconnectRenderer() {
+        const gpu=this.gpu;
+        if(!gpu)return;
+        this.gpu=null;
+        this.confirmedFront=false;
+        this.awaitHidden=false;
+        this.viewport=null;
+        gpu.close();
+    }
     close() {
-        this.release();this.page=null;if(this.gpu)this.gpu.close();this.gpu=null;
+        this.release();this.page=null;this.disconnectRenderer();
     }
 }
 module.exports={Stage,drawPng,scene,sceneAtSize,targets,actionTarget,width,height,contentLeft,summaryHeight};

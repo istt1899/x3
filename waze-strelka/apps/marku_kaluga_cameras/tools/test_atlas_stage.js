@@ -79,6 +79,56 @@ async function lateRenderer() {
         verifyEdges(stage.gpu);
     } finally { stage.close(); }
 }
+async function stalledRenderer() {
+    let handshakes=0;
+    class StallingDisplay extends Display {
+        connect() { handshakes++; super.connect(); }
+        frame(recorder) { super.frame(recorder); this.waiting=true; }
+        acknowledge() { this.waiting=false; this.emit('tick'); }
+    }
+    const h=create(), app=h.app, stage=app._atlasStage;
+    const waitForFallback=()=>new Promise(resolve=>setTimeout(resolve,1650));
+    stage.driver=StallingDisplay;
+    try {
+        await app._setupRhmi();
+        await h.enter(HOME);
+        const initial=stage.gpu;
+        initial.acknowledge(); // PLACE and SHOW can send TICK before a frame is drawn.
+        assert(slot(h,'tripMaps').visible,'TICK without the on-screen state preserves native controls');
+        await waitForFallback();
+        assert.strictEqual(initial.visible,false,'a renderer that never shows the page must yield to RHMI');
+        assert.deepStrictEqual(initial.rects,[]);
+        assert.strictEqual(initial.ready,false);
+        assert(!stage.isInteractive() && slot(h,'tripMaps').visible);
+
+        app._setVisible(false);
+        await h.enter(HOME);
+        const display=stage.gpu;
+        assert.notStrictEqual(display,initial);
+        display.acknowledge();
+        display.front(true);
+        assert(stage.isInteractive());
+        stage.present();
+        assert(display.waiting);
+        await waitForFallback();
+        assert.strictEqual(display.visible,false,'a stalled frame must release fullscreen and input');
+        assert.deepStrictEqual(display.rects,[]);
+        assert.strictEqual(display.grabbing,false);
+        assert.strictEqual(display.ready,false);
+        display.front(true); // A queued state from the abandoned socket cannot take input.
+        display.acknowledge();
+        assert(!stage.isInteractive());
+
+        press(h,'tripMaps');
+        await tick();
+        assert.strictEqual(app._shownPage,'main','controls work immediately in the native fallback');
+        assert.strictEqual(handshakes,2,'changing pages does not retry the failed renderer');
+    } finally {
+        stage.close();
+        h.close();
+    }
+}
+
 async function startupEntry() {
     const h=create(), app=h.app, stage=app._atlasStage;
     const frame=h.byName.atlasFrame13, selector=h.byName.atlasSection13, status=h.byName.atlasStatus13;
@@ -669,6 +719,7 @@ async function phoneMapControls() {
 }
 async function run() {
     await lateRenderer();
+    await stalledRenderer();
     await startupEntry();
     await failedStartupEntry();
     await foregroundStartup();

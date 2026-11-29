@@ -15,6 +15,7 @@ function option(name, fallback) {
     return process.argv[at + 1];
 }
 const version = option('--version', '0.8.0');
+const serviceVersion = option('--service-version', version);
 const updaterRoot = path.resolve(option('--updater-root', 'D:/BMW/Temp/mgu-updater-0835-reader'));
 const node8 = path.resolve(option('--node8', 'D:/BMW/Tools/node-v8.17.0-win-x64/node.exe'));
 const expectedCatalog = option('--expected-catalog', null);
@@ -86,6 +87,7 @@ function fetchWithOriginalChild(url, headers, name, maxBytes) {
 }
 async function main() {
     assert(/^\d+\.\d+\.\d+$/.test(version), 'Expected package version must be x.y.z');
+    assert(/^\d+\.\d+\.\d+$/.test(serviceVersion), 'Expected service version must be x.y.z');
     const updater = proveUnmodified();
     assert(fs.existsSync(node8), 'Node 8 runtime is missing');
     const sources = require(sourceFile);
@@ -107,11 +109,11 @@ async function main() {
     }
     console.log('PASS x3 Releases catalog via unmodified Updater reader/fetch:', catalog.components.length,
         'components, SHA-256', catalogRequest.sha256, 'upstream', updater.version, updater.commit);
-    for (const id of ['marku_kaluga_cameras', 'marku-kaluga-cameras']) {
+    for (const [id, expectedVersion] of [['marku_kaluga_cameras', version], ['marku-kaluga-cameras', serviceVersion]]) {
         const entry = catalog.components.find(item => item.id === id);
         assert(entry, id + ' absent from published catalog');
-        assert.strictEqual(entry.version, version, id + ' published version');
-        assert.strictEqual(entry.artifact.name, id + '@' + version + '.tgz');
+        assert.strictEqual(entry.version, expectedVersion, id + ' published version');
+        assert.strictEqual(entry.artifact.name, id + '@' + expectedVersion + '.tgz');
         assert(/^[0-9a-f]{64}$/.test(entry.artifact.sha256), id + ' catalog SHA-256 missing');
         assert(Number.isInteger(entry.artifact.size) && entry.artifact.size > 0, id + ' catalog size missing');
         const bytes = await reader.artifact(entry);

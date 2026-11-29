@@ -799,6 +799,7 @@ class WazeClusterApp extends OnlineApp {
         /* the tile opens the main page, whichever page the app was left on;
          * its stack change may have come first and opened the Logs page's socket */
         this._hideAtlas();
+        this._atlasStage.beginVisit();
         this._atlasSurface = null;
         this._atlasResumeSurface = null;
         this._atlasPanels = {};
@@ -902,6 +903,7 @@ class WazeClusterApp extends OnlineApp {
             this._reportVisibilityStatus(visible);
         }
         if (visible) {
+            if (changed) this._atlasStage.beginVisit();
             this._control.open();
             this._cameras.open();
             if(Object.prototype.hasOwnProperty.call(this._pages,this._shownPage))this._pages[this._shownPage]=true;

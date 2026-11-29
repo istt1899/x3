@@ -104,6 +104,61 @@ function packet(type, words) {
     return buffer;
 }
 
+function reenterWithFrameWaiting() {
+    const outgoing = [];
+    class NativeClient extends RenderClient {
+        static available() { return true; }
+        connect() {
+            this.connected = true;
+            this._data(Buffer.concat([
+                packet(0x4d520101, [1, 1, 7]),
+                packet(101, [1, 1920, 720, 1])
+            ]));
+        }
+        _write(buffer) {
+            outgoing.push([buffer.readUInt32LE(0), buffer.length < 12 ? null : buffer.readUInt32LE(8)]);
+            return true;
+        }
+    }
+    const log = {info() {}, warn() {}};
+    const stage = new Stage(log, () => {}, () => {}, NativeClient);
+    const model = home.model(null);
+    try {
+        stage.set('trip', model, 'initial');
+        const original = stage.gpu;
+        original._data(packet(102, [1, 0]));
+        original._data(packet(0x4d520102, [1, 1, 1]));
+        assert(stage.isInteractive());
+
+        stage.set('trip', model, 'latest frame');
+        assert(original.waiting, 'the latest frame has not received its draw TICK');
+        stage.forgetForeground();
+        stage.set(null, null, null);
+        original._data(packet(0x4d520102, [1, 0, 0]));
+        assert(!stage.isInteractive(), 'hiding returns control to iDrive');
+
+        // A native renderer need not acknowledge a dirty frame it never drew.
+        // Opening the same viewport must explicitly make the new frame visible.
+        const reopenStart = outgoing.length;
+        stage.set('trip', model, 'reopened');
+        assert(outgoing.slice(reopenStart).some(([type, value]) => type === 3 && value === 1),
+            'same-size re-entry must send SHOW before waiting for a new draw TICK');
+        assert(!stage.isInteractive(), 'opening still needs fresh on-screen confirmation');
+
+        const reopened = stage.gpu;
+        assert.notStrictEqual(reopened, original, 'a draw interrupted by hide retires its connection');
+        assert(original.closed, 'the old connection can no longer claim input');
+        original._data(packet(0x4d520102, [1, 1, 1]));
+        assert(!stage.isInteractive(), 'a retired connection cannot confirm the new frame');
+        reopened._data(packet(102, [2, 0]));
+        assert(outgoing.slice(reopenStart).some(([type]) => type === 7), 'the reopened page gets a fresh frame');
+        reopened._data(packet(0x4d520102, [1, 1, 1]));
+        assert(stage.isInteractive());
+    } finally {
+        stage.close();
+    }
+}
+
 function layerNegotiation() {
     for (const mode of [0, 1, 2, 3]) {
         const log = { info() {} };
@@ -150,6 +205,7 @@ function preferStoreRenderer() {
 }
 
 stageHandoff();
+reenterWithFrameWaiting();
 layerNegotiation();
 if (!process.env.MGU_RENDERD_SOCKET) preferStoreRenderer();
-console.log('PASS Mayak display handoff: layer negotiation, viewport and input ownership, stale foreground, gestures and socket priority');
+console.log('PASS Mayak display handoff: layer negotiation, viewport and input ownership, stale foreground, interrupted frame, gestures and socket priority');
