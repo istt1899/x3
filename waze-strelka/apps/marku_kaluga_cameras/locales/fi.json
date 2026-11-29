@@ -15,6 +15,8 @@
     "Restart head unit": "Käynnistä pääyksikkö uudelleen",
     "Hide BMW's turn box": "Piilota BMW:n kääntymisohje",
     "Save logs": "Tallenna lokit",
+    "Built in": "Sisäänrakennettu",
+    "No cluster display is coded": "Ei tuettu — ei mittaristonäyttöä",
     "Not supported on this car": "Ei tuettu tässä autossa",
     "Unavailable": "Ei saatavilla",
     "Untested version": "Testaamaton versio",

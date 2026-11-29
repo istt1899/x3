@@ -51,6 +51,7 @@ const labels = {
     atlasCameraOpen:'Настроить уведомление',
     atlasMenuCamera:'Камера', atlasMenuMaps:'Карты телефона', tripDatabase:'Базы и регионы', tripDiagnostics:'Диагностика',
     tripSettings:'Настройки', tripAbout:'О приложении', tripCameraDiagnostics:'Диагностика камеры',
+    wocEnable:'Настроить CarPlay', wocAaEnable:'Настроить Android Auto', wocRestart:'Перезагрузить iDrive',
     wocShowOn:'Куда вывести карту', wocGuide:'Скрывать подсказки BMW', wocProfile:'Настройки водителя',
     wocAaCard:'Скрывать карточку Android Auto', wocHudSize:'Размер карты на HUD',
     wocHudOpacity:'Прозрачность карты', wocAaZoomOut:'Отдалить карту', wocAaZoomIn:'Приблизить карту',

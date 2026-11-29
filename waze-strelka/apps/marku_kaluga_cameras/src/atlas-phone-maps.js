@@ -3,7 +3,8 @@
 
 const names = {cluster:'Приборная панель', hud:'Проекция HUD'};
 const center = 'atlasCenterMapScale';
-const layouts = ['Вывод карты','Центральный экран','Проекция HUD','Приборная панель','Параметры навигации','Другие разделы'];
+const layouts = ['Вывод карты','Центральный экран','Проекция HUD','Приборная панель','Параметры навигации','Другие разделы','Подключение'];
+const connectionSheet = layouts.length - 1;
 const outputLabels = {
     off:'Вывод выключен',
     unknown:'Состояние неизвестно',
@@ -50,6 +51,7 @@ function groups(v, regular) {
             label:names[display], kind:'toggle', selected:on, focusKey:'atlasSwitch:'+display,
             enabled:!!(m.canChange && m.canChange[display])};
     });
+    outputs.push({command:'atlasSheet:'+connectionSheet,label:'Подключение и восстановление',enabled:true});
     // These are ordinary Atlas pages. A fixed BMW slot has no size/position writes.
     const step=(m.centerScale-65)/5;
     const preview={source:center,command:'atlasEdit:atlasCenterMapScale',label:'Размер предпросмотра',value:m.centerScale+' %',
@@ -67,7 +69,8 @@ function groups(v, regular) {
         }else if(!m.offset) item.enabled=false;
     });
     const sets=[outputs,centerButtons,hud,regular(['wocAaZoomOut','wocAaZoomIn']),
-        regular(['wocGuide','wocProfile','wocAaCard','wocHudOpacity']),regular(['wocCameras','wocLogs'])];
+        regular(['wocGuide','wocProfile','wocAaCard','wocHudOpacity']),regular(['wocCameras','wocLogs']),
+        regular(['wocEnable','wocAaEnable','wocRestart'])];
     return sets.map((items,index)=>[layouts[index],items.filter(Boolean)]);
 }
 function stepFor(command,scale) {
@@ -103,6 +106,18 @@ function draw(cv,v,words,P,compact) {
     const m=v.maps, sheet=v.sheet, left=compact?28:48, top=compact?68:105;
     const w=compact?620:656, h=compact?150:314;
     if(!compact)cv.roundRect(24,top,704,h,12,P.surface);
+    if(sheet===connectionSheet){
+        words(cv,'Источник карты',left,top+32,29,w,P.text,true);
+        for(let i=0;i<2;i++){
+            const [product,state]=v.rows[i], x=compact?left+i*672:left, y=compact?top+83:top+89+i*50;
+            words(cv,product+' · '+state,x,y,24,w,P.text,true);
+        }
+        const restart=v.rows[6][1];
+        words(cv,restart==='—'?'Подключите телефон и запустите маршрут':restart,
+            left,compact?top+129:top+218,22,w,restart==='—'?P.dim:P.gold);
+        if(!compact)words(cv,'Перезагружайте iDrive на стоянке',left,top+264,21,w,P.dim);
+        return;
+    }
     const title=sheet===0?'Карта телефона':sheet===1?'Схема на центральном экране':sheet===2?'Расположение на HUD':sheet===3?'Слот приборной панели':'Подключение телефона';
     words(cv,title,left,top+32,29,w,P.text,true);
     if(sheet<=3)diagram(cv,v,words,P,left,top+49,w,compact?76:134);

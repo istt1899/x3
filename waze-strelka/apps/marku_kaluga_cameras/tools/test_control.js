@@ -209,7 +209,7 @@ test('a render without the switch: not known, nothing sent', async (render, patc
     c.close();
 });
 
-test('the cluster map: off unless CarPlay or Android Auto is patched with nothing pending, either one', async (render, patch) => {
+test('the cluster map stays active while Android Auto runs its previous patch', async (render, patch) => {
     const c = control();
     c.open();
     await until('connected', () => c.aa() && c.connectedRender());
@@ -224,10 +224,14 @@ test('the cluster map: off unless CarPlay or Android Auto is patched with nothin
     assert.strictEqual(c.mapText(), 'Cluster map: Waiting for the phone');
     render.stream(true);
     await until('showing', () => c.mapText() === `Cluster map: Showing ${RENDER_PAGE} — ${RENDER_FPS}`);
-    patch.aa = { state: 'unknown', pending: 'apply', aapd: 'deferred', dpi: 180, diskCard: 'shown', density: 180, densities: D };
+    const pending = { state: 'unknown', pending: 'apply', aapd: 'deferred', dpi: 180, diskCard: 'shown', density: 180, densities: D };
+    patch.aa = Object.assign({}, pending, { runDpi: 160 });
     patch.announce('original', null, null);
     await until('pending', () => c.aaStatusText() === 'Status: Patched after restart');
-    assert.strictEqual(c.mapText(), 'Cluster map: Off', 'nothing in effect while its change waits');
+    assert.strictEqual(c.mapText(), 'Cluster map: Showing '+RENDER_PAGE+' — '+RENDER_FPS);
+    patch.aa = Object.assign({}, pending, { runDpi: null });
+    patch.announce('original', null, null);
+    await until('no running patch', () => c.mapText() === 'Cluster map: Off');
     c.close();
 });
 
@@ -695,7 +699,22 @@ test('a conflict the install left alone is shown, and CarPlay\'s Patch button st
     patch.conflict = 'not patchable: self-start: onSuggestUi call not found';
     patch.announce('unknown', null, null);
     await until('unknown conflict', () => c.statusText() === 'Status: Not supported on this car');
-    assert.strictEqual(c.canEnable(), true);
+    assert.strictEqual(c.canEnable(), false);
+    c.close();
+});
+
+test('native cluster output is reported and a conflicting patch is unavailable', async (render, patch) => {
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedPatch());
+    patch.conflict = 'built in on this cluster (kombidispvar=9)';
+    patch.aa = { state: 'original', conflict: patch.conflict };
+    patch.announce('original', null, null);
+    await until('native output', () => c.statusText() === 'Status: Built in' && c.aaStatusText() === 'Status: Built in');
+    assert.deepStrictEqual([c.canEnable(), c.canEnableAa()], [false, false]);
+    c.enableMap();
+    c.enableAa();
+    assert.strictEqual(patch.count('apply') + patch.count('aa-apply'), 0);
     c.close();
 });
 

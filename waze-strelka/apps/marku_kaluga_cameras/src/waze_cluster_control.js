@@ -245,9 +245,21 @@ function headUnitRefused(conflict) {
     return /^not supported on this car \(head unit:/.test(conflict || '');
 }
 
+/* Newer patch daemons distinguish a built-in display from unsupported coding. */
+function nativeCluster(conflict) {
+    return /^built in on this cluster/.test(conflict || '');
+}
+
+function patchUnsupported(conflict) {
+    return headUnitRefused(conflict) || nativeCluster(conflict) ||
+        /^(no Android Auto|not supported on this cluster|not patchable)|no cluster display is coded/.test(conflict || '');
+}
+
 /* A patch state the conflict keeps from being applied, in the words both
  * sections use. */
 function conflictText(conflict) {
+    if (nativeCluster(conflict)) return t('Built in');
+    if (/no cluster display is coded/.test(conflict || '')) return t('No cluster display is coded');
     return /^not supported|^not patchable|^no Android Auto/.test(conflict) ? t('Not supported on this car')
         : /unreadable/.test(conflict) ? t('Unavailable')
         : /^untested/.test(conflict) ? t('Untested version')
@@ -730,7 +742,7 @@ class WazeClusterControl extends EventEmitter {
      * unknown or failed state, or an outdated patch, with nothing pending. */
     canEnable() {
         const ps = this._idleStatus();
-        return !!ps && !headUnitRefused(ps.conflict) &&
+        return !!ps && !patchUnsupported(ps.conflict) &&
             (['original', 'unknown', 'error'].includes(ps.state) || (ps.state === 'patched' && this._outdated(ps)));
     }
 
@@ -773,7 +785,7 @@ class WazeClusterControl extends EventEmitter {
             return t('Connecting…');
         }
         const pending = this.pending(), ps = this.patchStatus;
-        if (pending === 'apply' && ps && headUnitRefused(ps.conflict)) {
+        if (pending === 'apply' && ps && patchUnsupported(ps.conflict)) {
             return conflictText(ps.conflict);
         }
         if (pending) {
@@ -786,12 +798,12 @@ class WazeClusterControl extends EventEmitter {
             return this._lastPatchCmd === 'revert' ? t('Removing patch…') : t('Patching…');
         }
         if (ps.state === 'error') {
-            return t('Failed');
+            return patchUnsupported(ps.conflict) ? conflictText(ps.conflict) : t('Failed');
         }
-        if (ps.recovered && ps.state !== 'patched' && !headUnitRefused(ps.conflict)) {
+        if (ps.recovered && ps.state !== 'patched' && !patchUnsupported(ps.conflict)) {
             return t('Removed — head unit kept restarting');
         }
-        if (ps.conflict && (ps.state !== 'patched' || headUnitRefused(ps.conflict))) {
+        if (ps.conflict && (ps.state !== 'patched' || patchUnsupported(ps.conflict))) {
             return conflictText(ps.conflict);
         }
         if (ps.state === 'patched') {
@@ -982,12 +994,12 @@ class WazeClusterControl extends EventEmitter {
             return aa.reason === 'reverting' ? t('Removing patch…') : t('Patching…');
         }
         if (aa.state === 'error' || aa.error) {
-            return t('Failed');
+            return patchUnsupported(aa.conflict) ? conflictText(aa.conflict) : t('Failed');
         }
-        if (aa.pending && !(aa.pending === 'apply' && headUnitRefused(aa.conflict))) {
+        if (aa.pending && !(aa.pending === 'apply' && patchUnsupported(aa.conflict))) {
             return aa.pending === 'revert' ? t('Removed after restart') : t('Patched after restart');
         }
-        if (aa.recovered && aa.state !== 'patched' && !headUnitRefused(aa.conflict)) {
+        if (aa.recovered && aa.state !== 'patched' && !patchUnsupported(aa.conflict)) {
             return t('Removed — head unit kept restarting');
         }
         /* A conflict patchd refuses changes for is named also while patched,
@@ -1168,7 +1180,8 @@ class WazeClusterControl extends EventEmitter {
         }
         const aa = ps.aa;
         if (aa && aa.state !== 'busy' && aa.state !== 'error') {
-            this._inEffect.androidAuto = aa.state === 'patched' && !aa.pending;
+            this._inEffect.androidAuto = !aa.pending ? aa.state === 'patched'
+                : aa.runDpi !== undefined ? aa.runDpi !== null : this._inEffect.androidAuto;
         }
     }
 

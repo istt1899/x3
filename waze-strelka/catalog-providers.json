@@ -4,12 +4,12 @@
     "kind": "tool",
     "title": "Cluster renderer",
     "description": "Draws every app's layers on the instrument cluster and the HUD, sharing the display slots and one upload budget",
-    "version": "0.8.5",
+    "version": "0.8.17",
     "artifact": {
-      "name": "cluster-render@0.8.5.tgz",
-      "size": 12491541,
-      "sha256": "fafabeecdd409894529592b0f286b60581c887f05ed28fa83feb1ed9140d1b38",
-      "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/cluster-render%400.8.5/cluster-render%400.8.5.tgz"
+      "name": "cluster-render@0.8.17.tgz",
+      "size": 1055746,
+      "sha256": "61ebd81cf222c6c83f5c732bbaff05af26da2be13bfea272a087635e5bc62485",
+      "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/cluster-render%400.8.17/cluster-render%400.8.17.tgz"
     },
     "requires": {
       "mgu-deploy": "0.4.0"
@@ -155,12 +155,12 @@
     "kind": "tool",
     "title": "Waze on cluster",
     "description": "Runs the Waze on cluster map in the background. It is installed with the Waze on cluster app, which you use to control it.",
-    "version": "0.9.14",
+    "version": "0.14.22",
     "artifact": {
-      "name": "waze-on-cluster@0.9.14.tgz",
-      "size": 2383309,
-      "sha256": "05118ea14c2c2d4b7217d9652c9bff2a5e57f8b8bbd69c24c9bd87d599c460d8",
-      "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/waze-on-cluster%400.9.14/waze-on-cluster%400.9.14.tgz"
+      "name": "waze-on-cluster@0.14.22.tgz",
+      "size": 446788,
+      "sha256": "f6a3c69c0b171621246e8bc2cb28d13746c0504fadcf2b70c34052b4571adc61",
+      "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/waze-on-cluster%400.14.22/waze-on-cluster%400.14.22.tgz"
     },
     "requires": {
       "mgu-deploy": "0.7.17",

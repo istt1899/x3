@@ -641,6 +641,49 @@ async function main() {
             await patch.close();
         }
     });
+    await check('foreground output drift reloads saved choices without reconnecting the renderer', async () => {
+        const patch = new FakePatch(PSOCK);
+        patch.map = settings(1, 1, 0, 0, 0, 0);
+        const renderer = new FakeRender(RSOCK);
+        renderer.hud = 1;
+        let connections = 0;
+        const sendStatus = renderer._onConnect.bind(renderer);
+        renderer._onConnect = (socket) => { connections++; sendStatus(socket); };
+        const control = new WazeClusterControl({ patchPath: PSOCK, renderPath: RSOCK, retryMs: POLL });
+        const sync = new ProfileSync({ control, readProfile: () => Promise.resolve(null), patchPath: PSOCK,
+            renderPath: RSOCK, pollMs: POLL, replyMs: 150 });
+        await patch.listen();
+        await renderer.listen();
+        control.open();
+        try {
+            await until('foreground renderer connected', () => control.renderStatus !== null);
+            sync.start();
+            await until('initial outputs confirmed', () => sync._checkOutputs === false);
+            renderer.cluster = 0;
+            renderer.hud = 0;
+            renderer.announce('off');
+            await until('both saved outputs restored', () => renderer.received.length === 2 && sync._checkOutputs === false &&
+                control.renderStatus.cluster === 1 && control.renderStatus.hud === 1);
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'cluster', on: '1' }, { cmd: 'hud', on: '1' }]);
+
+            // A newer saved choice must replace the previously confirmed snapshot.
+            patch.map = settings(0, 1, 0, 0, 0, 0);
+            renderer.received.length = 0;
+            renderer.cluster = 0;
+            renderer.hud = 0;
+            renderer.announce('off');
+            await until('latest saved choice restored', () => sync._checkOutputs === false &&
+                control.clusterOn() === false && control.renderStatus.hud === 1);
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'hud', on: '1' }]);
+            assert.strictEqual(control.renderStatus.cluster, 0);
+            assert.strictEqual(connections, 1);
+        } finally {
+            sync.stop();
+            control.close();
+            await renderer.close();
+            await patch.close();
+        }
+    });
     await check('a quiet renderer status does not take the control socket from Maps on Cluster', async () => {
         const patch = new FakePatch(PSOCK);
         patch.map = settings(1, 0, 0, 0, 0, 0);

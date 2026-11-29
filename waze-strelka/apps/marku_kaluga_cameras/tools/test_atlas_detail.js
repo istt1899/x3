@@ -7,7 +7,7 @@ const diagnostic = require('../src/diagnostics_view.js');
 const controls = require('../src/atlas-controls.js');
 const home = require('../src/atlas-home.js');
 const cameraScene = require('../src/atlas-camera-scene.js');
-const fwCommands = ['wocEnable','wocDisable','wocAaEnable','wocAaDisable','wocRestart'];
+const fwCommands = ['wocDisable','wocAaDisable'];
 
 function stage() {
     const words=[];
@@ -113,6 +113,27 @@ async function main() {
             }
             assert.strictEqual(view.buttons.find(b=>b.focusKey==='atlasSwitch:cluster').selected,true);
         }
+        const mapSetupData=Object.assign({},input,{written:{
+            wocStatus:'Требуется настройка',wocAaStatus:'Готово',
+            'enabled:wocEnable':true,'enabled:wocAaEnable':false,'visible:wocRestart':false
+        }});
+        const first=detail.model('main',mapSetupData);
+        const connection=first.buttons.find(b=>b.label==='Подключение и восстановление');
+        const mapSetup=detail.model('main',Object.assign({},mapSetupData,{
+            atlasPanel:detail.reducePanel({},connection.command,first)
+        }));
+        assert.strictEqual(mapSetup.group,'Подключение');
+        assert(mapSetup.buttons.find(b=>b.command==='wocEnable').enabled);
+        assert(!mapSetup.buttons.find(b=>b.command==='wocAaEnable').enabled);
+        assert(!mapSetup.buttons.some(b=>b.command==='wocRestart'));
+        const setupDetail=stage(), setupSummary=stage();
+        detail.drawDetail(setupDetail.cv,'main',mapSetup,'wocEnable');
+        detail.drawSummary(setupSummary.cv,'main',mapSetup);
+        for(const frame of [setupDetail,setupSummary]){
+            assert(frame.words.includes('CarPlay · Требуется настройка'));
+            assert(frame.words.includes('Android Auto · Готово'));
+        }
+        assert.strictEqual(detail.reducePanel({},connection.command,first).sheet, first.sheets-1);
         const nativeBackings=new Set();
         Object.keys(detail.names).forEach(page=>{
             const baseId=detail.pageIds[page];

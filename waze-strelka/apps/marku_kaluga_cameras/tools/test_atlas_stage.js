@@ -593,6 +593,24 @@ async function phoneMapControls() {
         assert.deepStrictEqual([saved.cluster,saved.hud],[0,0],'a hidden map page cannot use a stale RHMI event');
         assert.strictEqual(patchWrites.length,patchBeforeHide);
         assert.strictEqual(writes.length,writesBeforeOff);
+
+        const restore = [];
+        app._render=Object.getPrototypeOf(app)._render.bind(app);
+        control.patch.send=msg=>{restore.push(msg);return true;};
+        control._onPatch({ev:'status',state:'original',aa:{state:'original'}});
+        await h.enter('ST_OnlineApps_WazeCluster');
+        press(h,'atlasSheet:6');
+        assert.strictEqual(stage.view.group,'Подключение');
+        assert.strictEqual(restore.length,0,'opening recovery changes no patch settings');
+        assert(!key('wocRestart'),'reboot is offered only when requested by the tool');
+        press(h,'wocEnable');
+        assert.deepStrictEqual(restore,[{cmd:'apply',panel:'high',mode:'avb'}]);
+        control._onPatch({ev:'status',state:'unknown',pending:'apply',carplay:'deferred',aa:{state:'original'}});
+        app._render();
+        assert(!key('wocEnable'),'do not apply again while restart is pending');
+        press(h,'wocRestart');
+        assert.deepStrictEqual(restore.map(m=>m.cmd),['apply','reboot']);
+        assert(!key('wocRestart'),'reboot is sent once');
     } finally {
         stage.close();control._clearAskedOutput();h.close();
         const file=path.join(dir,'atlasCenterMapScale.json');

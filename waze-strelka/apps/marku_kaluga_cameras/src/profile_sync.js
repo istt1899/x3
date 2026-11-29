@@ -400,7 +400,11 @@ class ProfileSync extends EventEmitter {
     async _checkRenderer() {
         const control = this._control;
         if (control && control.render.connected()) {
-            if (control.renderStatus && control.renderStatus.hud_keep_shown === 1) await this._restoreOutputs();
+            const status = control.renderStatus;
+            if (isRendererStatus(status)) {
+                this._observeOutputs(status);
+                if (status.hud_keep_shown === 1) await this._restoreOutputs();
+            }
             return;
         }
         let status;

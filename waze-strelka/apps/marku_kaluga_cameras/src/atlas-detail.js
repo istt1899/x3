@@ -167,7 +167,8 @@ function model(page, input) {
             width:null,offset:null,error:'',centerScale:100,centerError:''};
         set('Навигация телефона','Apple CarPlay / Android Auto',[
             ['CarPlay',w('wocStatus')],['Android Auto',w('wocAaStatus')],['На приборной панели',w('wocMap')],
-            ['Проекция HUD',w('wocHud')],['Масштаб Android Auto',w('wocAaZoom')],['Положение на HUD',w('wocHudPos')] ]);
+            ['Проекция HUD',w('wocHud')],['Масштаб Android Auto',w('wocAaZoom')],['Положение на HUD',w('wocHudPos')],
+            ['Перезагрузка',w('wocRestartStatus')] ]);
     }else if(page==='logs'){
         const rows=[['Запись',w('wocCaptureStatus')],['Архивы',w('wocLogsStatus')]];
         for(let i=1;i<=5;i++){

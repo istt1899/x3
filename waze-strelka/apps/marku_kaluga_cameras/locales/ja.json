@@ -15,6 +15,8 @@
     "Restart head unit": "ヘッドユニットを再起動",
     "Hide BMW's turn box": "BMWの進路案内を非表示",
     "Save logs": "ログを保存",
+    "Built in": "標準搭載",
+    "No cluster display is coded": "非対応 — メーターディスプレイなし",
     "Not supported on this car": "この車両は非対応",
     "Unavailable": "利用不可",
     "Untested version": "未検証のバージョン",
