@@ -102,6 +102,16 @@ async function openFromHome(name, expected) {
     await settle();
     assert.strictEqual(h.current(), expected);
 }
+async function openSectionFromHome(label, expected) {
+    if (h.current() !== HOME) await h.enter(HOME);
+    const selector = c.atlasSection13;
+    assert(selector.visible, 'the fallback section menu is visible');
+    const row = Array.from({length: 8}, (_, i) => selector.cells[i + ':ItemText']).indexOf(label);
+    assert(row >= 0, label + ' is listed in the section menu');
+    selector.pick(row);
+    await settle();
+    assert.strictEqual(h.current(), expected);
+}
 async function main() {
     verifyMapLimit();
     verifySpeedcamLimit();
@@ -181,10 +191,10 @@ async function main() {
     await app._tripImage.rendering;
     assert(c.tripStatus.text().includes('Камера пройдена'));
     assert(!c.tripReading.text().includes('Лимит'));
-    await openFromHome('tripMaps','ST_OnlineApps_WazeCluster');
+    await openSectionFromHome('Карты телефона','ST_OnlineApps_WazeCluster');
     await h.back();
     assert.strictEqual(h.current(),HOME);
-    await openFromHome('tripSettings','ST_OnlineApps_WazeStrelkaCameras');
+    await openSectionFromHome('Настройки','ST_OnlineApps_WazeStrelkaCameras');
     h.setState(state);
     await openFromHome('tripCamera','ST_OnlineApps_StrelkaCamera');
     assert(c.tripCameraRoad.text().includes('23971863 −'));
@@ -230,7 +240,7 @@ async function main() {
     assert(c.tripLegacyDatabase.press());
     await settle();
     assert.strictEqual(h.current(),'ST_OnlineApps_CameraDatabase');
-    await openFromHome('tripAbout','ST_OnlineApps_StrelkaAbout');
+    await openSectionFromHome('Справка','ST_OnlineApps_StrelkaAbout');
     assert(c.tripAboutVersion.text().includes(require('../mgu-app.json').version));
     assert(trip.model(null).text.tripReading.includes('—'));
     app._shuttingDown=true;
