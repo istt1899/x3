@@ -146,13 +146,13 @@
     {
       "id": "marku_kaluga_cameras",
       "kind": "app",
-      "version": "0.13.7",
+      "version": "0.13.8",
       "title": "Яндекс Стрелка",
       "description": "Независимое приложение для BMW ID7. Интерфейс «Маяк», карта камер, ограничения скорости, HUD и приборная панель.",
       "build": "unit",
       "requires": {
         "waze-on-cluster": "0.9.14",
-        "marku-kaluga-cameras": "0.13.7",
+        "marku-kaluga-cameras": "0.13.8",
         "mgu-deploy": "0.7.11",
         "cluster-render": "0.8.5"
       },
@@ -161,18 +161,18 @@
         "ID7"
       ],
       "artifact": {
-        "name": "marku_kaluga_cameras@0.13.7.tgz",
-        "size": 1154837,
-        "sha256": "ce9912c01eb2b3aa5adb34403b605ad21be88b29dc34cdc8f98e25dbe5f19d1e",
-        "url": "https://raw.githubusercontent.com/istt1899/x3/3baa47fb5942954dc49336556581fcf8815f0642/marku_kaluga_cameras%400.13.7.tgz"
+        "name": "marku_kaluga_cameras@0.13.8.tgz",
+        "size": 917276,
+        "sha256": "fd52c9cc1abd8de121d27d94ba117dacb98e7c7dc5ec178af4414f632ddff581",
+        "url": "https://raw.githubusercontent.com/istt1899/x3/fd0208011401273c816f0bd166c319491886cabd/marku_kaluga_cameras%400.13.8.tgz"
       },
-      "icon": "https://raw.githubusercontent.com/istt1899/x3/3baa47fb5942954dc49336556581fcf8815f0642/marku_kaluga_cameras%400.13.7.png",
+      "icon": "https://raw.githubusercontent.com/istt1899/x3/fd0208011401273c816f0bd166c319491886cabd/marku_kaluga_cameras%400.13.8.png",
       "iconSha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
     },
     {
       "id": "marku-kaluga-cameras",
       "kind": "tool",
-      "version": "0.13.7",
+      "version": "0.13.8",
       "title": "Сервис камер Атлас",
       "description": "Офлайн-база камер, предупреждения на приборной панели и проекции BMW ID7",
       "optional": true,
@@ -188,10 +188,10 @@
         5000
       ],
       "artifact": {
-        "name": "marku-kaluga-cameras@0.13.7.tgz",
-        "size": 1847961,
-        "sha256": "0e5dcda867a9c16a79f11167426787c33a3a39ecc010be19f73d21bcc4ebe5ad",
-        "url": "https://raw.githubusercontent.com/istt1899/x3/3baa47fb5942954dc49336556581fcf8815f0642/marku-kaluga-cameras%400.13.7.tgz"
+        "name": "marku-kaluga-cameras@0.13.8.tgz",
+        "size": 1847962,
+        "sha256": "2cc5c865563fe5c48a8d609932cff6be8b8c95c1459d334b9d4dd21b812a2ad6",
+        "url": "https://raw.githubusercontent.com/istt1899/x3/fd0208011401273c816f0bd166c319491886cabd/marku-kaluga-cameras%400.13.8.tgz"
       }
     },
     {
