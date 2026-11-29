@@ -715,6 +715,96 @@ async function main() {
             fs.rmdirSync(dir);
         }
     });
+    await check('closing the page promptly checks the cluster in the background without taking an unchanged output', async () => {
+        const patch = new FakePatch(PSOCK);
+        patch.map = settings(1, 0, 0, 0, 0, 0);
+        const renderer = new FakeRender(RSOCK);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strelka-release-'));
+        const statusFile = path.join(dir, 'status.json');
+        const writeStatus = () => fs.writeFileSync(statusFile, JSON.stringify(renderer._status()));
+        let connections = 0;
+        let reads = 0;
+        const sendStatus = renderer._onConnect.bind(renderer);
+        renderer._onConnect = (socket) => {
+            connections++;
+            sendStatus(socket);
+        };
+        const command = renderer._onCommand.bind(renderer);
+        renderer._onCommand = (msg) => {
+            command(msg);
+            writeStatus();
+        };
+        const control = new WazeClusterControl({ patchPath: PSOCK, renderPath: RSOCK, retryMs: POLL });
+        const sync = new ProfileSync({
+            control, readProfile: async () => { reads++; return null; }, patchPath: PSOCK,
+            renderPath: RSOCK, renderStatusPath: statusFile, pollMs: 60000, replyMs: 150
+        });
+        await patch.listen();
+        await renderer.listen();
+        control.open();
+        try {
+            await until('foreground renderer connected', () => control.renderStatus !== null);
+            sync.start();
+            await until('initial outputs checked', () => sync._checkOutputs === false && sync._timer !== null);
+
+            renderer.announce('starting', 'holder: stock map');
+            writeStatus();
+            const originalReads = reads;
+            control.close();
+            sync.foregroundReleased();
+            sync.foregroundReleased();
+            await until('coalesced background read', () => reads > originalReads && sync._timer !== null);
+            assert.strictEqual(reads, originalReads + 1);
+            assert.strictEqual(connections, 1, 'matching output bits do not reopen the render connection');
+            assert.deepStrictEqual(renderer.received, []);
+
+            control.open();
+            await until('page reconnected', () => control.renderStatus !== null);
+            sync.refresh();
+            await until('foreground settings revalidated', () => sync._checkOutputs === false);
+            control.close();
+            renderer.cluster = 0;
+            writeStatus();
+            sync._nextRenderProbe = Date.now() + 60000;
+            sync.foregroundReleased();
+            await until('saved cluster switches back on without reopening the page',
+                () => renderer.cluster === 1 && sync._checkOutputs === false && sync._timer !== null);
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'cluster', on: '1' }]);
+            assert.strictEqual(renderer.hud, 0);
+            assert(!control.connectedRender());
+            await until('background control connection released', () => renderer._clients.size === 0);
+
+            control.open();
+            await until('page ready for an explicit choice', () => control.renderStatus !== null && control.connectedPatch());
+            sync.refresh();
+            await until('old foreground settings confirmed', () => sync._checkOutputs === false);
+            const sendReply = patch._send.bind(patch);
+            patch._send = (socket, msg) => {
+                if (msg.ev !== 'cluster-reply') sendReply(socket, msg);
+            };
+            await control.setMapOutput('cluster', false);
+            await until('patchd saved Off but the foreground has yet to receive the reply', () => patch.map.cluster === 0);
+            assert.strictEqual(renderer.cluster, 1);
+            control.close();
+            sync.foregroundReleased();
+            await until('the new saved setting takes effect after exit',
+                () => renderer.cluster === 0 && sync._checkOutputs === false && sync._timer !== null);
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'cluster', on: '1' }, { cmd: 'cluster', on: '0' }]);
+
+            const beforeStop = reads;
+            sync.foregroundReleased();
+            sync.stop();
+            await new Promise((resolve) => setImmediate(resolve));
+            assert.strictEqual(reads, beforeStop, 'stop cancels the queued background check');
+        } finally {
+            sync.stop();
+            control.close();
+            await renderer.close();
+            await patch.close();
+            if (fs.existsSync(statusFile)) fs.unlinkSync(statusFile);
+            fs.rmdirSync(dir);
+        }
+    });
     await check('a hidden restart restores current saved outputs with both patchd reply formats', async () => {
         for (const guarded of [false, true]) {
             const patch = new FakePatch(PSOCK);

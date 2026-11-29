@@ -217,7 +217,9 @@ class ProfileSync extends EventEmitter {
         this._stopped = true;
         this._outputCheckRevision = 0;
         this._savedMapSettings = null;
+        this._savedMapSettingsRevision = undefined;
         this._restoreLayout = false;
+        this._recheckAfterRelease = false;
         if (this._control) {
             this._control.on('render-connect', () => this._requestOutputCheck());
             this._control.on('output-recheck', () => this._requestOutputCheck());
@@ -239,8 +241,20 @@ class ProfileSync extends EventEmitter {
 
     stop() {
         this._stopped = true;
+        this._recheckAfterRelease = false;
         clearTimeout(this._timer);
         this._timer = null;
+    }
+
+    /* Read the background snapshot after releasing the page's connection,
+     * without waiting for the next poll or taking ownership on a match. */
+    foregroundReleased() {
+        if (this._stopped || this._recheckAfterRelease) return;
+        this._recheckAfterRelease = true;
+        if (this._timer !== null) {
+            clearTimeout(this._timer);
+            this._poll();
+        }
     }
 
     /* The checkbox acts while patchd has the profile that counts in effect
@@ -298,10 +312,21 @@ class ProfileSync extends EventEmitter {
     }
 
     _poll() {
+        this._timer = null;
         Promise.resolve().then(async () => {
+            if (this._stopped) return;
+            if (this._recheckAfterRelease) {
+                this._recheckAfterRelease = false;
+                this._nextRenderProbe = 0;
+                // A just-saved gesture can still be absent from our cached settings.
+                if (this._control && this._savedMapSettingsRevision !== this._control.mapOutputSnapshot()) {
+                    this._requestOutputCheck();
+                }
+            }
             await this._checkRenderer();
-            return this._read();
+            return this._stopped ? undefined : this._read();
         }).then((id) => {
+            if (this._stopped) return undefined;
             const agreed = id === NONE || id === this._seen;
             this._seen = id === NONE ? undefined : id;
             const differs = !agreed && id !== this._confirmed;
@@ -320,7 +345,9 @@ class ProfileSync extends EventEmitter {
             /* nothing to go by: the profile that counts stays */
             this._seen = undefined;
         }).then(() => {
-            if (!this._stopped) {
+            if (!this._stopped && this._recheckAfterRelease) {
+                this._poll();
+            } else if (!this._stopped) {
                 this._timer = setTimeout(() => this._poll(), this._pollMs);
             }
         });
@@ -353,6 +380,7 @@ class ProfileSync extends EventEmitter {
                         const superseded = this._control && (revision === null || this._control.mapOutputSnapshot() !== revision);
                         if (!superseded) {
                             this._savedMapSettings = settings;
+                            this._savedMapSettingsRevision = revision;
                             if (this._control) this._control.noteMapSettings(settings);
                         }
                         if (r.changed && settings) this._restoreLayout = true;

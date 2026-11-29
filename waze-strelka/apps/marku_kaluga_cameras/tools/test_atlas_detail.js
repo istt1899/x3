@@ -7,6 +7,8 @@ const diagnostic = require('../src/diagnostics_view.js');
 const controls = require('../src/atlas-controls.js');
 const home = require('../src/atlas-home.js');
 const cameraScene = require('../src/atlas-camera-scene.js');
+const phoneMaps = require('../src/atlas-phone-maps.js');
+const { WazeClusterControl } = require('../src/waze_cluster_control.js');
 const fwCommands = ['wocDisable','wocAaDisable'];
 
 function stage() {
@@ -113,6 +115,38 @@ async function main() {
             }
             assert.strictEqual(view.buttons.find(b=>b.focusKey==='atlasSwitch:cluster').selected,true);
         }
+        const control=new WazeClusterControl();
+        control.render.connected=()=>true;
+        control._inEffect.carplay=true;
+        control.noteMapSettings({cluster:1,hud:1});
+        const cases=[
+            ['starting','waiting for the cluster renderer','Ожидание службы приборов'],
+            ['starting','the stock map holds the slot','Место заняла штатная карта BMW'],
+            ['starting','another app holds the slot','Место заняло другое приложение'],
+            ['starting','under an alert on the cluster','Карту закрыло предупреждение'],
+            ['frozen',"the phone's cluster stream froze",'Поток с телефона завис'],
+            ['error','cluster renderer not reachable','Служба приборов недоступна'],
+            ['starting','Unknown native reason','Запуск карты'],
+            ['idle','the stock map holds the slot','Запуск карты']
+        ];
+        for(const [state,reason,label] of cases){
+            control._onRender({ev:'status',cluster:0,hud:0,state,hud_state:'starting',reason});
+            const maps=phoneMaps.status(control,{get:()=>100});
+            assert.deepStrictEqual(phoneMaps.outputLines(maps),['Приборы · '+label,'HUD · Запуск карты']);
+            const view=detail.model('main',Object.assign({},input,{phoneMaps:maps}));
+            const art=stage(), summary=stage();
+            detail.drawDetail(art.cv,'main',view,view.buttons[0].command);
+            detail.drawSummary(summary.cv,'main',view);
+            for(const frame of [art,summary]){
+                assert(frame.words.includes('Приборы · '+label));
+                assert(frame.words.includes('HUD · Запуск карты'));
+            }
+        }
+        control.noteMapSettings({cluster:0,hud:1});
+        control._onRender({ev:'status',cluster:0,hud:0,state:'frozen',hud_state:'frozen',
+            reason:"the phone's cluster stream froze"});
+        assert.deepStrictEqual(phoneMaps.outputLines(phoneMaps.status(control,{get:()=>100})),
+            ['Приборы · Вывод выключен','HUD · Кадр не обновляется']);
         const mapSetupData=Object.assign({},input,{written:{
             wocStatus:'Требуется настройка',wocAaStatus:'Готово',
             'enabled:wocEnable':true,'enabled:wocAaEnable':false,'visible:wocRestart':false

@@ -18,11 +18,23 @@ const outputLabels = {
     frozen:'Кадр не обновляется'
 };
 
+// The native status has a reason for the cluster, but only a phase for HUD.
+const clusterOutputReasons = new Map([
+    ['starting', new Map([
+        ['waiting for the cluster renderer', 'Ожидание службы приборов'],
+        ['the stock map holds the slot', 'Место заняла штатная карта BMW'],
+        ['another app holds the slot', 'Место заняло другое приложение'],
+        ['under an alert on the cluster', 'Карту закрыло предупреждение']
+    ])],
+    ['frozen', new Map([["the phone's cluster stream froze", 'Поток с телефона завис']])],
+    ['error', new Map([['cluster renderer not reachable', 'Служба приборов недоступна']])]
+]);
+
 function outputLabel(state) {
     return outputLabels[state] || outputLabels.unknown;
 }
 function outputLines(m) {
-    return ['Приборы · '+outputLabel(m.clusterState), 'HUD · '+outputLabel(m.hudState)];
+    return ['Приборы · '+(m.clusterReason || outputLabel(m.clusterState)), 'HUD · '+outputLabel(m.hudState)];
 }
 function homeStatus(m) {
     if (m.clusterState==='showing') return m.hudState==='showing'?'Карта на приборах и HUD':'Карта на приборах';
@@ -33,6 +45,10 @@ function homeStatus(m) {
 }
 function status(control, scale) {
     const cluster=control.clusterOn(), hud=control.hudOn();
+    const clusterState=control.mapOutputState('cluster'), renderStatus=control.renderStatus;
+    const reasons=clusterOutputReasons.get(clusterState);
+    const clusterReason=reasons && renderStatus && renderStatus.state===clusterState
+        ? reasons.get(renderStatus.reason) : undefined;
     return {
         cluster, hud, available:control.canChooseShownOn(),
         canChange:{
@@ -40,7 +56,7 @@ function status(control, scale) {
             hud:typeof hud==='boolean' && control.canSetMapOutput('hud', !hud)
         },
         hudDisabled:control.hudDisabled(), width:control.hudWidth(), offset:control.hudOffset(),
-        clusterState:control.mapOutputState('cluster'), hudState:control.mapOutputState('hud'),
+        clusterState, clusterReason, hudState:control.mapOutputState('hud'),
         error:control.mapSaveError || '', centerScale:scale.get(center), centerError:scale.error || ''
     };
 }

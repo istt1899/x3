@@ -16,6 +16,8 @@ function option(name, fallback) {
 }
 const version = option('--version', '0.8.0');
 const serviceVersion = option('--service-version', version);
+const mapServiceVersion = option('--map-service-version', null);
+const clusterRendererVersion = option('--cluster-renderer-version', null);
 const updaterRoot = path.resolve(option('--updater-root', 'D:/BMW/Temp/mgu-updater-0835-reader'));
 const node8 = path.resolve(option('--node8', 'D:/BMW/Tools/node-v8.17.0-win-x64/node.exe'));
 const expectedCatalog = option('--expected-catalog', null);
@@ -109,7 +111,15 @@ async function main() {
     }
     console.log('PASS x3 Releases catalog via unmodified Updater reader/fetch:', catalog.components.length,
         'components, SHA-256', catalogRequest.sha256, 'upstream', updater.version, updater.commit);
-    for (const [id, expectedVersion] of [['marku_kaluga_cameras', version], ['marku-kaluga-cameras', serviceVersion]]) {
+    const expectedVersions = [
+        ['marku_kaluga_cameras', version], ['marku-kaluga-cameras', serviceVersion],
+        ['waze-on-cluster', mapServiceVersion], ['cluster-render', clusterRendererVersion]
+    ].filter(([, v]) => v);
+    const appEntry = catalog.components.find(item => item.id === 'marku_kaluga_cameras');
+    assert(appEntry, 'Mayak absent from published catalog');
+    for (const [id, expectedVersion] of expectedVersions) {
+        assert(/^\d+\.\d+\.\d+$/.test(expectedVersion), id + ' expected version must be x.y.z');
+        if (id !== appEntry.id) assert.strictEqual(appEntry.requires[id], expectedVersion, id + ' app dependency');
         const entry = catalog.components.find(item => item.id === id);
         assert(entry, id + ' absent from published catalog');
         assert.strictEqual(entry.version, expectedVersion, id + ' published version');

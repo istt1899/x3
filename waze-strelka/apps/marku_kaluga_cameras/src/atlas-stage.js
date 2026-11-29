@@ -166,21 +166,28 @@ class Stage {
         this.hold=null;
         this.sliderPreview=null;this.drag=null;this.nudge=null;this.nudgeTimer=null;this.lastCcu=null;this.placement=null;this.blocked=false;this.dirty=false;
         this.front=false;this.confirmedFront=false;this.viewport=null;this.awaitHidden=false;
+        this.suspended=false;this.inputPaused=false;this.inputFrame=false;
     }
     set(page,view,signature) {
         const changed=this.page!==page;
+        const resumed=this.suspended;
         if(changed){
-            this.release();
+            if(page && this.page) this.suspendInput();
+            else if(!page) this.release();
             this.page=page;this.blocked=false;
-            // A transition between two Atlas screens may use one compositor
-            // transaction and generate no second foreground notification.
-            this.front=!!(page&&this.confirmedFront);
         }
+        this.suspended=false;
         this.view=view;
         if(!page)return;
         this.findRenderer();
-        if(this.gpu && (changed||signature!==this.key||!sameSize(this.placement,this.gpu.screen)))this.present();
+        if(this.gpu && (changed||resumed||signature!==this.key||!sameSize(this.placement,this.gpu.screen)))this.present();
         this.key=signature;
+    }
+    suspendInput() {
+        // The last complete frame stays up across RHMI states. Discard
+        // gestures until the compositor has drawn the destination page.
+        this.suspended=true;this.inputPaused=true;this.inputFrame=false;
+        this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;
     }
     beginVisit() {
         this.rendererStalled=false;
@@ -206,6 +213,7 @@ class Stage {
         gpu.on('tick',()=>{
             if(gpu!==this.gpu)return;
             if(this.front)this.clearRenderDeadline();
+            if(this.inputFrame){this.inputFrame=false;this.inputPaused=false;}
             const resized=this.page && !sameSize(this.placement,gpu.screen);
             if(this.dirty || resized)this.present();
             if(resized && this.placement)this.invalidate();
@@ -279,6 +287,7 @@ class Stage {
         if(this.renderDeadline.unref)this.renderDeadline.unref();
     }
     present() {
+        if(this.suspended)return;
         const gpu=this.gpu;
         if(!this.owns()){
             if(this.placement){this.forgetForeground();this.release();this.invalidate();}
@@ -308,6 +317,10 @@ class Stage {
         }) : this.view;
         sceneAtSize(frame,this.page,shown,selected&&(selected.focusKey||selected.command),screen.w,screen.h);
         gpu.frame(frame);
+        if(this.inputPaused){
+            this.inputFrame=!!gpu.waiting;
+            this.inputPaused=this.inputFrame;
+        }
         gpu.claim([{x:0,y:0,w:screen.w,h:screen.h}]);
         gpu.show(true);
         this.watchRenderer(gpu);
@@ -318,7 +331,7 @@ class Stage {
         }
     }
     touch(phase,x,y) {
-        if(!this.owns()||!this.gpu.visible||!this.front)return;
+        if(this.inputPaused||!this.owns()||!this.gpu.visible||!this.front)return;
         const all=targets(this.page,this.view);
         const target=all.find(t=>t.enabled!==false && x>=t.x && x<t.x+t.w && y>=t.y && y<t.y+t.h);
         if(phase===1){
@@ -419,7 +432,7 @@ class Stage {
         this.invoke(target.command);
     }
     controller(v) {
-        if(!this.owns()||!this.front||!this.gpu.grabbing)return;
+        if(this.inputPaused||!this.owns()||!this.front||!this.gpu.grabbing)return;
         const k=Number(v.frontRotaryEncoderOperation), b=Number(v.frontRotaryEncoderPushButton), d=Number(v.frontRotaryEncoderDeflection);
         if(!Number.isInteger(k)||k<0||k>65535||b===15&&d===15){this.cancelHold();this.lastCcu=null;return;}
         const last=this.lastCcu;this.lastCcu={k,b,d};if(!last)return;
@@ -484,6 +497,7 @@ class Stage {
             if(gpu.waiting)this.disconnectRenderer();
         }
         this.lastCcu=null;this.finishNudge(false);this.cancelTouch(false);this.placement=null;this.dirty=false;this.front=false;
+        this.suspended=false;this.inputPaused=false;this.inputFrame=false;
     }
     disconnectRenderer() {
         const gpu=this.gpu;

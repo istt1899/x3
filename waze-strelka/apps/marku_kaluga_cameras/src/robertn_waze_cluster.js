@@ -842,7 +842,10 @@ class WazeClusterApp extends OnlineApp {
         }
         if(!Object.prototype.hasOwnProperty.call(PAGE_STATES,page))return;
         this._pages[page] = visible;
-        if (!visible && this._shownPage === page) this._hideAtlas();
+        if (!visible && this._shownPage === page) {
+            this._resetAtlasPage();
+            this._atlasStage.suspendInput();
+        }
         if(page==='position'&&!visible||visible&&page!=='position')this._cancelCameraHold('PAGE_CHANGED');
         if(page==='calibration'&&!visible&&this._cameraPending)this._cameraPending.returnOnSaved=false;
         this._syncCameraHold();
@@ -895,6 +898,7 @@ class WazeClusterApp extends OnlineApp {
         }
         if (resumeSurface) {
             this._atlasStage.forgetForeground();
+            this._atlasStage.set(null, null, null);
             this._atlasSurface = resumeSurface;
         }
         if (changed) {
@@ -917,6 +921,7 @@ class WazeClusterApp extends OnlineApp {
             this._renderAtlas();
         } else {
             this._control.close();
+            this._profiles.foregroundReleased();
             this._cameras.close();
         }
     }
@@ -1639,7 +1644,10 @@ class WazeClusterApp extends OnlineApp {
                 return;
             }
             this._atlasRequested=null;
-            if(this._atlasSurface!==stem)this._hideAtlas();
+            if(this._atlasSurface && this._atlasSurface!==stem){
+                this._resetAtlasPage();
+                this._atlasStage.suspendInput();
+            }
             this._atlasSurface=stem;
             if(!fromTile)this._atlasResumeSurface=stem;
             const previous=this._atlasHistory.lastIndexOf(page);
@@ -1743,10 +1751,14 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _hideAtlas() {
+        this._resetAtlasPage();
+        this._atlasStage.set(null, null, null);
+    }
+
+    _resetAtlasPage() {
         this._stopAtlasPreview(true);
         Object.values(this._atlasProposals).forEach(proposal=>clearTimeout(proposal.timer));
         this._atlasProposals={};
-        this._atlasStage.set(null, null, null);
         this._tripImage.key=null;
         this._tripImage.context=null;
         this._tripImage.wantedContext=null;

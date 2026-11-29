@@ -396,6 +396,59 @@ async function graphics() {
         assert.strictEqual(stage.owns(),false);
     } finally {app._atlasStage.close();h.close();}
 }
+async function continuousNavigation(order) {
+    class PendingDisplay extends Display {
+        constructor() { super(); this.releases = []; }
+        frame(recorder) { super.frame(recorder); this.waiting = true; }
+        acknowledge() { assert(this.waiting); this.waiting = false; this.emit('tick'); }
+        show(on) { super.show(on); if (!on) this.releases.push('hide'); }
+        claim(rects) { super.claim(rects); if (!rects.length) this.releases.push('unclaim'); }
+        grab(on) { super.grab(on); if (!on) this.releases.push('ungrab'); }
+        close() { super.close(); this.releases.push('close'); }
+    }
+    const h = create(), app = h.app, stage = app._atlasStage;
+    stage.driver = PendingDisplay;
+    let foregroundReleases = 0;
+    app._profiles.foregroundReleased = () => { foregroundReleases++; };
+    try {
+        await app._setupRhmi();
+        await h.enter(HOME, order);
+        const display = stage.gpu;
+        display.acknowledge();
+        if (display.waiting) display.acknowledge();
+        display.front(true);
+        assert(stage.isInteractive());
+        for (const [page, stem] of [['main', '1'], ['diagnostics', '4']]) {
+            if (!display.waiting) stage.present();
+            const frames = display.frames;
+            const target = targets(stage.page, stage.view).find(item => item.command === 'atlasNav:' + page);
+            display.releases.length = 0;
+            display.tap(target);
+            await tick();
+            assert.strictEqual(app._shownPage, page);
+            assert(stage.gpu === display, 'internal navigation keeps the compositor connection');
+            assert.strictEqual(display.visible, true, 'the last complete frame remains displayed');
+            assert.deepStrictEqual(display.releases, [], 'no hide, unclaim, ungrab or close');
+            assert.strictEqual(h.byName['atlasSection' + stem].visible, false, 'native rows stay hidden');
+            assert.strictEqual(display.frames, frames, 'queue only the newest page while a draw is pending');
+            display.tap(targets(page, stage.view).find(item => item.command === 'atlasNav:trip'));
+            assert.strictEqual(app._shownPage, page, 'touch coordinates are ignored until the new page is drawn');
+            display.acknowledge();
+            assert.strictEqual(display.frames, frames + 1, 'TICK sends the newest page');
+            display.acknowledge();
+            assert(stage.isInteractive());
+        }
+        await h.back();
+        assert(stage.gpu === display, 'BMW Back keeps the graphic surface too');
+        assert.strictEqual(foregroundReleases, 0, 'internal navigation keeps the map control open');
+        app.emit('changeVisibility', {visible:false});
+        assert.strictEqual(foregroundReleases, 1, 'background map check follows actual foreground loss');
+        assert.strictEqual(display.visible, false);
+        assert.strictEqual(display.grabbing, false);
+        assert.strictEqual(stage.page, null, 'leaving Mayak actually releases its display');
+    } finally { stage.close(); h.close(); }
+}
+
 async function native(order) {
     const h=create(),app=h.app;
     app._atlasStage.driver={available:()=>false};
@@ -727,6 +780,8 @@ async function run() {
     await visibilityRecovery();
     await phoneMapControls();
     await graphics();
+    await continuousNavigation('hide-first');
+    await continuousNavigation('show-first');
     await slidersAndSections();
     await native('hide-first');
     await native('show-first');
