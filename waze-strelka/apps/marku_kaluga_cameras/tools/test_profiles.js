@@ -133,20 +133,29 @@ async function main() {
         await assert.rejects(read);
     });
     await check('the reader: a proxy slow to set up, or failing to start, is rejected and set up again later, with backoff', async () => {
-        for (const opts of [{ buildUnavailable: 2 }, { buildHangs: 2 }, { initHangs: 2 }, { initFails: 2 }]) {
-            const b = builders(() => 'driverA', opts);
-            const read = sessionReader(b, quiet(), { readMs: 40, retryMs: 200, retryMaxMs: 2000 });
-            await assert.rejects(read, JSON.stringify(opts));
-            await assert.rejects(read, /set up again later/, 'not set up again before the backoff');
-            assert.strictEqual(b.built.length, 1);
-            await sleep(260);
-            await assert.rejects(read, JSON.stringify(opts));
-            assert.strictEqual(b.built.length, 2);
-            await sleep(100);
-            await assert.rejects(read, /set up again later/, 'the backoff doubled');
-            await sleep(500);
-            assert.strictEqual(await read(), 'driverA', `${JSON.stringify(opts)}: set up at the third try`);
-            assert.strictEqual(b.built.length, 3);
+        const readClock = Date.now;
+        let now = 0;
+        Date.now = () => now;
+        try {
+            for (const opts of [{ buildUnavailable: 2 }, { buildHangs: 2 }, { initHangs: 2 }, { initFails: 2 }]) {
+                const b = builders(() => 'driverA', opts);
+                const read = sessionReader(b, quiet(), { readMs: 40, retryMs: 200, retryMaxMs: 2000 });
+                await assert.rejects(read, JSON.stringify(opts));
+                now += 199;
+                await assert.rejects(read, /set up again later/, 'not set up again before the backoff');
+                assert.strictEqual(b.built.length, 1);
+                now += 1;
+                await assert.rejects(read, JSON.stringify(opts));
+                assert.strictEqual(b.built.length, 2);
+                now += 399;
+                await assert.rejects(read, /set up again later/, 'the backoff doubled');
+                assert.strictEqual(b.built.length, 2);
+                now += 1;
+                assert.strictEqual(await read(), 'driverA', JSON.stringify(opts));
+                assert.strictEqual(b.built.length, 3);
+            }
+        } finally {
+            Date.now = readClock;
         }
     });
     await check('the sync with a proxy slow to set up: nothing told meanwhile, then the profile', async () => {
