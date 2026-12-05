@@ -146,27 +146,27 @@
     {
       "id": "marku_kaluga_cameras",
       "kind": "app",
-      "version": "0.13.12",
+      "version": "0.13.13",
       "title": "Яндекс Стрелка",
       "description": "Независимое приложение для BMW ID7. Интерфейс «Маяк», карта камер, ограничения скорости, HUD и приборная панель.",
       "build": "unit",
       "requires": {
-        "waze-on-cluster": "0.14.23",
+        "waze-on-cluster": "0.14.24",
         "marku-kaluga-cameras": "0.13.10",
         "mgu-deploy": "0.7.11",
-        "cluster-render": "0.8.18"
+        "cluster-render": "0.8.24"
       },
       "uninstallable": true,
       "mguHmi": [
         "ID7"
       ],
       "artifact": {
-        "name": "marku_kaluga_cameras@0.13.12.tgz",
-        "size": 920571,
-        "sha256": "5b153a412f1f4de55c9c3d6b202e482bfdc82cf62864bc16dac4eae4eea85392",
-        "url": "https://raw.githubusercontent.com/istt1899/x3/9779ca5b91409b543bfd2625d978378e452a9334/marku_kaluga_cameras%400.13.12.tgz"
+        "name": "marku_kaluga_cameras@0.13.13.tgz",
+        "size": 920847,
+        "sha256": "42cc6999c4696aa3ee142cf34b39f2259b2954a051b06b211a5111fc07db2bb3",
+        "url": "https://raw.githubusercontent.com/istt1899/x3/26fb2e935f88607217167859bf87cdced4be985c/marku_kaluga_cameras%400.13.13.tgz"
       },
-      "icon": "https://raw.githubusercontent.com/istt1899/x3/9779ca5b91409b543bfd2625d978378e452a9334/marku_kaluga_cameras%400.13.12.png",
+      "icon": "https://raw.githubusercontent.com/istt1899/x3/26fb2e935f88607217167859bf87cdced4be985c/marku_kaluga_cameras%400.13.13.png",
       "iconSha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
     },
     {
@@ -199,12 +199,12 @@
       "kind": "tool",
       "title": "Cluster renderer",
       "description": "Draws every app's layers on the instrument cluster and the HUD, sharing the display slots and one upload budget",
-      "version": "0.8.18",
+      "version": "0.8.24",
       "artifact": {
-        "name": "cluster-render@0.8.18.tgz",
-        "size": 1055284,
-        "sha256": "f46a79b5d4f99f150955167377bfb9058c79a52b3ecd0cbcc331588c6a7f6602",
-        "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/cluster-render%400.8.18/cluster-render%400.8.18.tgz"
+        "name": "cluster-render@0.8.24.tgz",
+        "size": 1075320,
+        "sha256": "e897f1528ac3b9f2ea0675503d52e123a9315051bc1d2f1174e60b8343dff8ff",
+        "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/cluster-render%400.8.24/cluster-render%400.8.24.tgz"
       },
       "requires": {
         "mgu-deploy": "0.4.0"
@@ -350,12 +350,12 @@
       "kind": "tool",
       "title": "Waze on cluster",
       "description": "Runs the Waze on cluster map in the background. It is installed with the Waze on cluster app, which you use to control it.",
-      "version": "0.14.23",
+      "version": "0.14.24",
       "artifact": {
-        "name": "waze-on-cluster@0.14.23.tgz",
-        "size": 447120,
-        "sha256": "09488b2a6e2049adf77564684624406425bb9209a6225180bbd641f5bab00bb4",
-        "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/waze-on-cluster%400.14.23/waze-on-cluster%400.14.23.tgz"
+        "name": "waze-on-cluster@0.14.24.tgz",
+        "size": 447870,
+        "sha256": "fb6579cbcf0382a8f5651aacfb7e86d563dcc9ba7f1c8478c274592e373a6c9d",
+        "url": "https://github.com/robertnisipeanu/idrive-apps/releases/download/waze-on-cluster%400.14.24/waze-on-cluster%400.14.24.tgz"
       },
       "requires": {
         "mgu-deploy": "0.7.17",
