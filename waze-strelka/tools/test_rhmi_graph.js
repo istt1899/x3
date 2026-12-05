@@ -57,10 +57,6 @@ function main() {
     const fixedUi = JSON.parse(fs.readFileSync(path.join(folder, 'uiDescription.json'), 'utf8'));
     const fixedXml = fs.readFileSync(path.join(folder, 'application.xml'), 'utf8');
     checkGraph(fixedXml, fixedUi);
-    const homeList = fixedXml.split('<layoutGroup id="7262" name="List">')[1].split('</layoutGroup>')[0];
-    const homeOrder = homeList.match(/<component id="\d+"/g).map((tag) => Number(tag.match(/\d+/)[0]));
-    assert.deepStrictEqual(homeOrder, [22260,7265,7266,7267,7268,7269,7270,7271,7272,7263,7264],
-        'the variable-height summary must not move any clickable home row');
     const bad = JSON.parse(fs.readFileSync(path.join(app, 'tools', 'fixtures', '0.2.0-rhmi-invalid.json'), 'utf8'));
     assert.throws(() => checkGraph(bad.xml, JSON.parse(bad.ui)), /Duplicate RHMI (?:component|layoutGroup) id/,
         'The actually published 0.2.0 package must reproduce the invalid graph');

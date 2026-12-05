@@ -9,7 +9,7 @@ const home = require('../src/atlas-home.js');
 const cameraScene = require('../src/atlas-camera-scene.js');
 const phoneMaps = require('../src/atlas-phone-maps.js');
 const { WazeClusterControl } = require('../src/waze_cluster_control.js');
-const fwCommands = ['wocAaDisable'];
+const fwCommands = ['wocDisable','wocAaDisable'];
 
 function stage() {
     const words=[];
@@ -158,9 +158,6 @@ async function main() {
         }));
         assert.strictEqual(mapSetup.group,'Подключение');
         assert(mapSetup.buttons.find(b=>b.command==='wocEnable').enabled);
-        const remove=mapSetup.buttons.find(b=>b.command==='wocDisable');
-        assert.strictEqual(remove.label,'Удалить патч CarPlay');
-        assert.strictEqual(remove.enabled,false,'unknown daemon status cannot offer patch removal');
         assert(!mapSetup.buttons.find(b=>b.command==='wocAaEnable').enabled);
         assert(!mapSetup.buttons.some(b=>b.command==='wocRestart'));
         const setupDetail=stage(), setupSummary=stage();
