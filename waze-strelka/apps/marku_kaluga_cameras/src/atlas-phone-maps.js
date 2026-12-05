@@ -86,7 +86,7 @@ function groups(v, regular) {
     });
     const sets=[outputs,centerButtons,hud,regular(['wocAaZoomOut','wocAaZoomIn']),
         regular(['wocGuide','wocProfile','wocAaCard','wocHudOpacity']),regular(['wocCameras','wocLogs']),
-        regular(['wocEnable','wocAaEnable','wocRestart'])];
+        regular(['wocDisable','wocEnable','wocAaEnable','wocRestart'])];
     return sets.map((items,index)=>[layouts[index],items.filter(Boolean)]);
 }
 function stepFor(command,scale) {
