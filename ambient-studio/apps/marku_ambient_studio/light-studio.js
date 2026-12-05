@@ -42,11 +42,18 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
     let lastEdit = null, lastCabin = null, elapsed = 0, started = null;
     let showStrobe = false, showGuide = false, confirmation = 0, testPreview = null, previewFinished = false;
     const { headlights } = vehicle;
-    let strobe = strobePrefs(settings);
+    let strobe = strobePrefs(settings), saveError = '';
+    function saveStrobe(key, value) {
+        const disarm = key === leverSetting && !value;
+        const saved = settings.set(key, value, { requireSave: !disarm });
+        saveError = saved ? '' : disarm ? 'Рычаг выключен до перезапуска · ошибка сохранения' : 'Настройка стробоскопа не сохранилась';
+        strobe = strobePrefs(settings);
+        return saved;
+    }
     const leverEnabled = () => settings.get(leverSetting) === true;
     function toggleLever() {
         resetPreview();
-        settings.set(leverSetting, !leverEnabled());
+        saveStrobe(leverSetting, !leverEnabled());
     }
     const hardwareStatus = () => headlights ? headlights.status() :
         { busy: false, note: '', blocked: 'На этом стенде доступен экранный тест' };
@@ -69,8 +76,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
     }
     function configure(key, value) {
         resetPreview();
-        settings.set(strobeSetting, { ...strobe, [key]: value });
-        strobe = strobePrefs(settings);
+        saveStrobe(strobeSetting, { ...strobe, [key]: value });
     }
     function playStrobe() {
         if (testPreview) { resetPreview(); return; }
@@ -284,8 +290,8 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                         '3. Выберите «Вместе» и «Дальний свет».', 641, 256, 24);
                     label('4. Включите «Рычаг». Коротко потяните и отпустите его 3 раза.', 641, 288, 23);
                     if (hardware.profile) label('Ответил · ' + hardware.profile, 641, 324, 23, C.accent);
-                    const reason = hardware.note || hardware.blocked || 'Проверка блоков читает ответы BMW без вспышек.';
-                    label(reason, 641, 358, 22, hardware.fault ? C.fault : C.dim);
+                    const reason = saveError || hardware.note || hardware.blocked || 'Проверка блоков читает ответы BMW без вспышек.';
+                    label(reason, 641, 358, 22, saveError || hardware.fault ? C.fault : C.dim);
                     if (hardware.recovery && !hardware.restoring) label(hardware.recovery, 1542, 324, 22, C.fault, 'right');
                     if (hardware.detail) label(hardware.detail, 641, 392, 22, C.dim);
                     const nextStep = hardware.note && hardware.blocked || (hardware.returned ? 'Управление возвращено BMW' : '');
@@ -303,9 +309,9 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                             () => { void headlights.learnFlm(); }, { enabled: !hardware.busy && !hardware.recovery && !hardware.blocked });
                     } else {
                         button(956, 424, 284, 53, 'Выбрать Вместе', 'strobe-default', () => {
-                            settings.set(strobeSetting, { ...strobe, mode: strobeDefaults.mode, flash: strobeDefaults.flash, rate: strobeDefaults.rate, fog: false });
-                            strobe = strobePrefs(settings);
-                            toggleGuide();
+                            if (saveStrobe(strobeSetting, {
+                                ...strobe, mode: strobeDefaults.mode, flash: strobeDefaults.flash, rate: strobeDefaults.rate, fog: false,
+                            })) toggleGuide();
                         }, { enabled: !hardware.busy && !hardware.recovery });
                     }
                     button(1252, 424, 290, 53, hardware.busy ? 'Остановить' : 'К стробоскопу', 'strobe-guide',
@@ -335,15 +341,16 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                     ? 'Экранный тест завершён' : strobe.mode === 2 ? 'Обе фары вспыхивают сериями с паузами' :
                         strobe.mode === 1 ? 'На BMW нужны раздельные выходы фар' :
                             'Для первого запуска выберите «Вместе» и «Дальний свет»';
-                const statusNote = hardware.restoring ? 'Завершаю сеанс фар BMW…' :
+                const statusNote = saveError || (hardware.restoring ? 'Завершаю сеанс фар BMW…' :
                     hardware.recovery ? 'Возврат BMW не подтверждён · выполните возврат' :
                         confirming ? 'Убедитесь, что площадка закрыта, селектор в P и скорость 0' :
-                        hardware.busy ? hardware.note :
-                            screenOnly ? 'Световое шоу доступно на экране' :
-                                (hardware.note || hardware.blocked) || (leverOn ? 'Потяните и отпустите рычаг дальнего 3 раза' :
-                                     'Включите «Рычаг» для запуска тройным морганием');
+                        hardware.flashing ? 'Удерживайте рычаг дальнего для остановки' :
+                            hardware.busy ? hardware.note :
+                                screenOnly ? 'Световое шоу доступно на экране' :
+                                    (hardware.note || hardware.blocked) || (leverOn ? 'Потяните и отпустите рычаг дальнего 3 раза' :
+                                         'Включите «Рычаг» для запуска тройным морганием'));
                 label(hardware.recovery && hardware.note ? hardware.note : previewNote, 641, 372, 22, C.dim);
-                label(statusNote, 641, 408, 22, confirming ? C.warm : hardware.fault || hardware.recovery ? C.fault : C.dim);
+                label(statusNote, 641, 408, 22, saveError || hardware.fault || hardware.recovery ? C.fault : confirming ? C.warm : C.dim);
                 if (hardware.note && hardware.blocked && hardware.blocked.startsWith('Повтор') && !screenOnly && !hardware.busy) {
                     label(hardware.blocked, 1542, 372, 20, C.dim, 'right');
                 }

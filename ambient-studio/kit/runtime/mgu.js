@@ -162,10 +162,18 @@ class Settings {
         if (changed && fs.existsSync(this.file)) try { Settings.writeWhole(this.file, JSON.stringify(this.values, null, 1)); } catch (e) { /* read-only */ }
     }
     get(key) { return this.values[key]; }
-    set(key, value) {
+    set(key, value, { requireSave = false } = {}) {
+        let saved = true;
+        try {
+            Settings.writeWhole(this.file, JSON.stringify({ ...this.values, [key]: value }, null, 1));
+        } catch (e) {
+            log.warn('settings save: ' + e);
+            if (requireSave) return false;
+            saved = false;
+        }
         this.values[key] = value;
-        try { Settings.writeWhole(this.file, JSON.stringify(this.values, null, 1)); } catch (e) { log.warn('settings save: ' + e); }
         this.listeners.forEach((fn) => { try { fn(key, value); } catch (e) { log.error(e); } });
+        return saved;
     }
     onChange(fn) { this.listeners.push(fn); }
     item(key) { return this.schema.find((s) => s.key === key); }

@@ -76,8 +76,20 @@ function verifyPlayback() {
         assert(ui.captions.includes('Обе выключены'));
         ui.press('strobe-toggle');
         assert(ui.captions.includes('Рычаг · Выкл'));
+        const settingsPath = ui.settings.file;
+        ui.settings.file = path.join(settingsPath, 'settings.json');
+        ui.press('strobe-lever');
+        assert(ui.captions.includes('Рычаг · Выкл'), 'A failed write must not arm the trigger');
+        assert(ui.captions.includes('Настройка стробоскопа не сохранилась'));
+        ui.settings.file = settingsPath;
         ui.press('strobe-lever');
         assert(ui.captions.includes('Рычаг · Вкл'));
+        ui.settings.file = path.join(settingsPath, 'settings.json');
+        ui.press('strobe-lever');
+        assert(ui.captions.includes('Рычаг · Выкл'), 'A failed write must still disarm the live trigger');
+        assert(ui.captions.includes('Рычаг выключен до перезапуска · ошибка сохранения'));
+        ui.settings.file = settingsPath;
+        ui.press('strobe-lever');
         ui.press('strobe-lever');
         ui.press('strobe-mode1');
         ui.press('strobe-play');
@@ -365,6 +377,15 @@ async function verifyHardware() {
     await noController.test.start(program);
     assert(noController.calls.every(([sid]) => sid === 0x22));
     assert(noController.test.status().fault);
+    const coldStart = rig();
+    coldStart.test.updateGear('gearbox', 'P');
+    coldStart.test.updateSpeed(65535);
+    await coldStart.test.start(program);
+    assert.deepStrictEqual(coldStart.calls, [], 'An invalid speed sample still blocks a parked car');
+    coldStart.test.updateSpeed(0);
+    await coldStart.test.start(program);
+    assert(coldStart.calls.filter(acceptTimed).length > 0, 'A valid zero restores the P already received from the notifier');
+
     const noSelector = rig();
     noSelector.test.updateSpeed(0);
     noSelector.test.updateGear('powertrain', undefined);
@@ -400,7 +421,7 @@ async function verifyBootGesture() {
     firstSettings.set('studioStrobe', { mode: 2, burst: 3, flash: 1, rate: 2 });
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(bootDir, 'settings.json'), 'utf8')).studioLever, true);
     const calls = [];
-    let now = 20000, receive, canPoll, available, blocked = 'Нет скорости';
+    let now = 20000, receive, canPoll, available, blocked = 'Нет скорости', flashing = false;
     function boot(settings) {
         return watchLever({
             settings,
@@ -413,7 +434,7 @@ async function verifyBootGesture() {
                 available = opts.onAvailability;
             } },
             headlights: {
-                status: () => ({ blocked }),
+                status: () => ({ blocked, flashing, busy: flashing }),
                 start: (program) => { calls.push(program); },
                 stop: () => { calls.push('stop'); },
             },
@@ -424,9 +445,9 @@ async function verifyBootGesture() {
     const lever = boot(settings);
     await lever.watching;
     assert(canPoll());
-    const sample = (value, delay = 100) => {
+    const sample = (value, delay = 100, notifies) => {
         now += delay;
-        receive({ statusMainBeam_headlightFlasher: value }, now);
+        receive({ statusMainBeam_headlightFlasher: value }, now, notifies);
     };
     const off = () => { for (let i = 0; i < 12; i++) sample(0); };
     const pull = () => { sample(1); sample(0); };
@@ -440,15 +461,41 @@ async function verifyBootGesture() {
     assert.deepStrictEqual(calls, [], 'A provider reconnect discards a partial gesture');
     pull();
     assert.deepStrictEqual(calls, [{ mode: 2, flashMs: 80, every: 333, burst: 3, fog: false, source: 'lever' }]);
+    flashing = true;
+    const pulse = () => { sample(1, 100, true); sample(0, 100, true); };
+    pulse(); pulse(); pulse();
+    assert.strictEqual(calls.length, 1, 'The flashes themselves cannot start another run or stop this one');
+    sample(1, 100, true);
+    for (let i = 0; i < 20; i++) sample(1, 100, true);
+    assert.deepStrictEqual(calls.slice(1), ['stop'], 'Holding the flasher during a run asks for a clean stop');
+    flashing = false;
+    sample(0, 100, true);
+    pulse(); pulse(); pulse();
+    assert.strictEqual(calls.length, 2, 'The last flashes are ignored after a run');
+
+    available(false);
+    assert.strictEqual(lever.signal(), null);
+    sample(0, 100, true);
+    sample(1, 1100, true); sample(0, 100, true);
+    sample(1, 750, true); sample(0, 100, true);
+    sample(1, 750, true); sample(0, 100, true);
+    assert.deepStrictEqual(calls[2], calls[0], 'Notifier-only firmware starts the saved mode after quiet gaps');
+
+    available(false);
+    sample(0, 100);
+    sample(1, 1100); sample(0);
+    sample(1, 750); sample(0);
+    sample(1, 750); sample(0);
+    assert.strictEqual(calls.length, 3, 'A stalled getter without notifications never completes a gesture');
     settings.set('studioLever', false);
     assert(!canPoll());
-    assert.deepStrictEqual(calls.slice(1), ['stop']);
+    assert.strictEqual(calls[3], 'stop');
     assert.strictEqual(reopen().get('studioLever'), false);
     const restarted = boot(reopen());
     await restarted.watching;
     off(); pull(); pull(); pull();
     assert(!canPoll());
-    assert.strictEqual(calls.length, 2, 'A disabled trigger stays off after reopening settings');
+    assert.strictEqual(calls.length, 4, 'A disabled trigger stays off after reopening settings');
     fs.unlinkSync(path.join(bootDir, 'settings.json'));
     fs.rmdirSync(bootDir);
 }

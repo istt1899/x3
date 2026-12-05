@@ -2,12 +2,10 @@
 
 const { flashLengths, intervals, orderNames } = require('./headlight-preview');
 
-// Gesture timing from MIT-licensed Ambient Config.
-// https://github.com/cauliflowermossgrape/idrive7-apps/blob/23e128fc4c92d7803ba6daf32ef7c543de31a1d7/apps/ambient_config/lever.js
-// The signal reports either the flasher or high beam. Count completed short
-// pulses only, after a known OFF state. The caller feeds it only while parked
-// and idle, since commands the app sends can also affect this signal.
-const ARM_MS = 1000, PULSE_MS = 1500, GAP_MS = 1200, PULLS = 3, COOL_MS = 2000;
+// Gesture timing and the held-lever stop from MIT-licensed Ambient Config.
+// https://github.com/cauliflowermossgrape/idrive7-apps/blob/f33d330/apps/ambient_config/lever.js
+// The signal follows both the flasher and the headlights' own pulses.
+const ARM_MS = 1000, PULSE_MS = 1500, GAP_MS = 1200, PULLS = 3, COOL_MS = 2000, HOLD_MS = 2000;
 
 /* The signal's value: true on, false off, null not known (names or wire numbers). */
 const beamOf = (v) => (v === 'EIN' || v === 1 ? true : v === 'AUS' || v === 0 ? false : null);
@@ -40,6 +38,21 @@ class Lever {
     }
 
     cool(t) { this.coolUntil = t + COOL_MS; this.count = 0; }
+
+    flashing(on, t) {
+        if (!this.run) this.run = { from: null, longest: 0, fired: false };
+        const run = this.run;
+        if (on !== true) {
+            if (run.from !== null && !run.fired) run.longest = Math.max(run.longest, t - run.from);
+            run.from = null;
+            run.fired = false;
+            return false;
+        }
+        if (run.from === null) run.from = t;
+        if (run.fired || t - run.from < Math.max(HOLD_MS, 3 * run.longest)) return false;
+        run.fired = true;
+        return true;
+    }
 }
 
 const freshMs = 550;
@@ -47,29 +60,51 @@ const key = 'studioLever';
 
 function watchLever({ settings, signals, headlights, log, now = Date.now }) {
     let lever = new Lever(), sampledAt = -Infinity, beam = null;
+    let subscribed = false, wasFlashing = false;
     const clear = () => {
         lever = new Lever();
         beam = null;
         sampledAt = -Infinity;
+        subscribed = false;
+        wasFlashing = false;
     };
     const enabled = () => settings.get(key) === true;
-    const signal = () => now() >= sampledAt && now() - sampledAt <= freshMs ? beam : null;
-    const pollWhen = () => enabled() || headlights.status().learning === true;
+    const signal = () => now() >= sampledAt && (subscribed || now() - sampledAt <= freshMs) ? beam : null;
+    const pollWhen = () => {
+        const state = headlights.status();
+        return enabled() || state.learning || (state.flashing && !state.restoring);
+    };
     settings.onChange((changed) => {
         if (changed !== key) return;
         clear();
         if (!enabled()) headlights.stop('Запуск рычагом выключен');
     });
     const watching = signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
-        statusLightStatus: (value, at = now()) => {
-            if (at < sampledAt || now() - at > freshMs) return;
-            const stale = at - sampledAt > freshMs;
+        statusLightStatus: (value, at = now(), notifies = false) => {
+            const time = now();
+            if (at < sampledAt || at > time || time - at > freshMs) return;
+            const stale = at - sampledAt > freshMs && !(subscribed && notifies);
             sampledAt = at;
+            subscribed = notifies;
             beam = beamOf(value && value.statusMainBeam_headlightFlasher);
-            if (stale || !enabled()) lever = new Lever();
+            if (stale) lever = new Lever();
             const state = headlights.status();
-            if (!enabled() || state.blocked || state.busy || state.recovery) {
+            if (state.flashing && !state.restoring) {
+                wasFlashing = true;
+                if (lever.flashing(beam, at)) {
+                    log.info('strobe: остановка удержанием рычага');
+                    headlights.stop('Рычаг дальнего света');
+                }
+                return;
+            }
+            if (wasFlashing) {
+                wasFlashing = false;
                 lever = new Lever();
+                lever.cool(at);
+            }
+            if (!enabled() || state.blocked || state.busy || state.recovery) {
+                // Discard any partial input, but keep the cooldown from our flashes.
+                lever.beam(null, at);
                 return;
             }
             if (!lever.beam(beam, at)) return;

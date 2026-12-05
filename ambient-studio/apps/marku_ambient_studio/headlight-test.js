@@ -60,7 +60,9 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
     function updateSpeed(raw, sampledAt = now()) {
         speed = Number.isInteger(raw) && raw >= 0 && raw < 65535 ? raw : null;
         speedAt = sampledAt;
-        if (speed !== 0) gears.clear();
+        // A missing speed sample already blocks output. A selector notifier
+        // may never repeat its P while the car remains parked.
+        if (speed > 0) gears.clear();
         stopIfBlocked();
     }
 
@@ -488,7 +490,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         stopManual: () => { if (operation && operation.source !== 'lever') stop(); },
         screenMode: () => { note = 'Выберите режим фар вместо светового шоу'; detail = 'STB-PRESET'; },
         status: () => ({
-            busy: !!operation, stopping: !!(operation && operation.reason),
+            busy: !!operation, flashing: !!(operation && operation.flashing), stopping: !!(operation && operation.reason),
             restoring: !!(operation && operation.restoring), checking: !!(operation && operation.checking),
             learning: !!(operation && operation.learning), canLearnFlm, learned: flm02.valid(loadFlm()),
             note, detail, profile: [profile, modules].filter(Boolean).join(' / '), fault, returned, recovery: recovery && (recovery.issue || 'STB-RETURN'),

@@ -69,7 +69,8 @@ function loadConfig(iface) {
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  * opts.onAvailability: discard cached values on provider loss. In this mode, deliver
  * samples only while the provider is available, and discard reads across reconnections.
- * Handlers receive the value and sample timestamp (request time for getters).
+ * Handlers receive the value, sample timestamp (request time for getters), and whether
+ * notifications are subscribed for the field on this proxy.
  */
 async function watch(iface, instance, handlers, log, opts) {
     const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
@@ -83,6 +84,7 @@ async function watch(iface, instance, handlers, log, opts) {
         const onAvailability = opts && opts.onAvailability;
         let generation = 0, sequence = 0;
         const delivered = new Map();
+        const subscribed = new Set();
         const fetchAll = () => {
             if (onAvailability && !res.available) return;
             const requested = generation;
@@ -93,7 +95,7 @@ async function watch(iface, instance, handlers, log, opts) {
                         if (onAvailability && (!res.available || generation !== requested ||
                             (delivered.get(f) || 0) > read)) return;
                         delivered.set(f, read);
-                        handlers[f](v, requestedAt);
+                        handlers[f](v, requestedAt, subscribed.has(f));
                     }).catch(() => {});
                 }
             });
@@ -124,8 +126,9 @@ async function watch(iface, instance, handlers, log, opts) {
                 await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => {
                     if (onAvailability && !res.available) return;
                     delivered.set(f, ++sequence);
-                    try { handlers[f](v, Date.now()); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); }
+                    try { handlers[f](v, Date.now(), true); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); }
                 } }));
+                subscribed.add(f);
             } catch (e) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
