@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const assert=require('assert');
+const EventEmitter=require('events');
 const harness=require('./ui_harness.js');
 const zlib=require('zlib');
 const cameraScene=require('../src/atlas-camera-scene.js');
@@ -96,14 +97,143 @@ function checkNextCamera() {
     assert.deepStrictEqual(render('trip',home.model(Object.assign({},state,{nextAlert:null})),1280,480,true),[]);
 }
 
+class CameraDisplay extends EventEmitter {
+    static available(){return true;}
+    constructor(){
+        super();
+        this.screen={w:1920,h:720};
+        this.info={touch:true,controller:true,frontGate:true};
+        this.native=this.touch=true;
+    }
+    connect(){this.ready=true;this.emit('ready');}
+    close(){this.ready=false;}
+    place(){}
+    claim(){}
+    grab(value){this.grabbing=value;}
+    show(value){this.visible=value;}
+    frame(recorder){assert(recorder.words().length>0);}
+    tap(item){
+        const x=(item.x+item.w/2)*this.screen.w/1600, y=(item.y+item.h/2)*this.screen.h/520;
+        this.emit('touch',1,x,y);
+        this.emit('touch',3,x,y);
+    }
+    knob(rotation,button){
+        this.emit('ccu',{frontRotaryEncoderOperation:rotation,frontRotaryEncoderPushButton:button,frontRotaryEncoderDeflection:0});
+    }
+}
+async function checkOutputInput(){
+    const h=harness.create(),app=h.app,stage=app._atlasStage;
+    stage.driver=CameraDisplay;
+    const state={enabled:true,capabilities:{outputs:true},outputs:{hud:false,cluster:false}};
+    const button=command=>stageView.actionTarget(stage.page,stage.view,command);
+    const outputs=()=>h.commands.filter(c=>c.cmd==='outputs');
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    function confirm(count,hud,cluster,focus){
+        assert.strictEqual(outputs().length,count);
+        const last=outputs()[count-1];
+        assert(last.requestId);
+        assert.deepStrictEqual([last.hud,last.cluster],[hud,cluster]);
+        assert.strictEqual(stage.page,'cameraDetail');
+        state.outputs={hud,cluster};
+        state.commandResult={requestId:last.requestId,phase:'finished'};
+        h.setState(state);
+        assert.strictEqual(stage.focus.cameraDetail,focus);
+        for(const [target,selected] of [['hud',hud],['map',cluster]]){
+            assert.strictEqual(button('atlasCameraOutput:'+target+':'+(selected?0:1)).selected,selected);
+        }
+    }
+    try{
+        await app._setupRhmi();
+        h.setState(state);
+        await app._onEntryPointExecute('mayak');
+        const display=stage.gpu;
+        display.emit('state',{front:true,onScreen:true});
+        assert(stage.isInteractive());
+        display.tap(button('tripCamera'));
+        await tick();
+        assert.strictEqual(stage.page,'cameraDetail');
+
+        display.tap(button('atlasCameraOutput:hud:1'));
+        confirm(1,true,false,'atlasCameraOutput:hud');
+        display.knob(10,0);
+        display.knob(11,0);
+        assert.strictEqual(stage.focus.cameraDetail,'atlasCameraOutput:map');
+        display.knob(11,1);
+        confirm(2,true,true,'atlasCameraOutput:map');
+        display.knob(11,0);
+        display.knob(10,0);
+        display.knob(10,1);
+        confirm(3,false,true,'atlasCameraOutput:hud');
+        display.tap(button('atlasCameraOutput:map:0'));
+        confirm(4,false,false,'atlasCameraOutput:map');
+
+        display.tap(button('atlasBack'));
+        await tick();
+        assert.strictEqual(stage.page,'trip');
+        assert(stage.isInteractive(),'fullscreen input restored on return');
+        // A second deliberate camera-button press must be outside BMW's 400 ms dedupe interval.
+        await new Promise(resolve=>setTimeout(resolve,425));
+        display.tap(button('tripCamera'));
+        await tick();
+        assert.strictEqual(stage.page,'cameraDetail');
+        assert(button('atlasCameraOutput:hud:1') && button('atlasCameraOutput:map:1'));
+        assert.strictEqual(outputs().length,4);
+
+        display.tap(button('atlasCameraOutput:hud:1'));
+        display.tap(button('atlasCameraOutput:map:1'));
+        assert.strictEqual(outputs().length,5,'a second tap cannot overwrite an unconfirmed output');
+        const pending=outputs()[4];
+        assert.deepStrictEqual([pending.hud,pending.cluster],[true,false]);
+        state.commandResult={requestId:pending.requestId,phase:'finished'};
+        state.outputs={hud:false};
+        h.setState(state);
+        const switches=stageView.targets(stage.page,stage.view).filter(item=>item.kind==='toggle');
+        assert.deepStrictEqual(switches.map(item=>[item.selected,item.enabled]),[[false,false],[null,false]]);
+        switches.forEach(item=>display.tap(item));
+        assert.strictEqual(outputs().length,5);
+    }finally{
+        stage.close();
+        h.close();
+    }
+}
+
+function checkOutputCardGeometry() {
+    const page='cameraDetail';
+    const state={outputs:{hud:false,cluster:true},capabilities:{outputs:true}};
+    const view=detail.model(page,{state});
+    for(const [index,target] of ['hud','map'].entries()) {
+        const focusKey='atlasCameraOutput:'+target;
+        const command=focusKey+':'+(target==='hud'?1:0);
+        const card=stageView.actionTarget(page,view,command);
+        assert(card && card.enabled && card.label===cameraScene.screens[target]);
+        const local=view.buttons.find(b=>b.command===command);
+        assert.deepStrictEqual([local.x,local.y,local.w,local.h],[24+782*index,332,759,94]);
+        for(const [width,height] of [[1280,480],[1440,720],[1920,720]]) {
+            const canvas=new Canvas(width,height), fills=[], outlines=[];
+            for(const [method,log] of [['roundRect',fills],['strokeRoundRect',outlines]]) {
+                const draw=canvas[method].bind(canvas);
+                canvas[method]=(...args)=>{log.push(args.slice(0,4).map(Math.round));draw(...args);};
+            }
+            stageView.sceneAtSize(canvas,page,view,focusKey,width,height);
+            const rect=inset=>[(card.x+inset)*width/1600,(card.y+inset)*height/520,
+                (card.w-2*inset)*width/1600,(card.h-2*inset)*height/520].map(Math.round);
+            const expected=rect(0);
+            assert(fills.some(box=>box.every((v,i)=>v===expected[i])),'output switch covers its full hit area');
+            assert.deepStrictEqual(outlines.pop(),rect(2),'controller focus follows the selected output switch');
+        }
+    }
+}
+
 async function main(){
     checkClusterSample();
     checkNextCamera();
+    checkOutputCardGeometry();
+    await checkOutputInput();
     const h=harness.create(), app=h.app, stage=app._atlasStage;
     const action=name=>app._atlasAction(name);
     const hud={scalePct:80,brightnessPct:80,opacityPct:100,x:500,y:700};
     const state={enabled:true,outputs:{hud:true,cluster:true},cardLayout:{hud,map:Object.assign({},hud,{scalePct:105})},
-        capabilities:{layoutPreview:true},actions:{cardLayout:{allowed:true},displayTest:{allowed:true}},gpsFix:{headingDeg:0},
+        capabilities:{layoutPreview:true,outputs:true},actions:{cardLayout:{allowed:true},displayTest:{allowed:true}},gpsFix:{headingDeg:0},
         alert:{id:'test',type:'speed',roadConfirmed:true,limitKmh:40,distanceM:120,captureDirectionVerified:true,captureDirection:'front'},
         nextAlert:{id:'next',distanceM:350}};
     try{
@@ -116,6 +246,11 @@ async function main(){
         assert.strictEqual(stage.view.cameraOutput,'all');
         assert.strictEqual(stage.view.buttons[0].enabled,false);
         assert(stage.view.sample);
+        const summary=new Canvas(1600,240), summaryLines=[];
+        const drawText=summary.text.bind(summary);
+        summary.text=(line,...args)=>{summaryLines.push(line);drawText(line,...args);};
+        stageView.scene(summary,'cameraDetail',stage.view,null,false);
+        assert(summaryLines.includes(stage.view.ride.outputs),'native editor summary covers all outputs');
         assert.strictEqual(stage.view.sample.nextCamera,null);
         await action('atlasPreviewStart');
         const start=h.commands.find(c=>c.cmd==='layout-preview-start');
@@ -142,6 +277,22 @@ async function main(){
         assert.strictEqual(stage.page,'trip');
         assert.strictEqual(stage.view.centralScale,125);
         await action('tripCamera');
+        for(const [target,output] of [['hud','hud'],['map','cluster']]){
+            const focusKey='atlasCameraOutput:'+target, command=focusKey+':0';
+            const key=Object.keys(app._atlasKeys).find(name=>name.startsWith('atlasKey'+app._atlasSurface+'_')&&
+                app._atlasKeys[name]&&app._atlasKeys[name].command===command);
+            assert(key && h.byName[key].enabled && h.byName[key].visible);
+            h.byName[key].emit('focus',{focus:true});
+            assert.strictEqual(stage.focus.cameraDetail,focusKey);
+            h.byName[key].press();
+            const sent=h.commands.filter(c=>c.cmd==='outputs').pop();
+            assert(sent && sent[output]===false);
+            state.outputs={hud:sent.hud,cluster:sent.cluster};
+            state.commandResult={requestId:sent.requestId,phase:'finished'};
+            h.setState(state);
+            assert.strictEqual(stage.page,'cameraDetail');
+            assert.strictEqual(stage.focus.cameraDetail,focusKey);
+        }
         await action('atlasCameraOpen');
         state.atlasSamples={alert:state.alert,cards:{hud:'abc',map:'def'}};
         h.setState(state);
@@ -187,7 +338,7 @@ async function main(){
         await action('atlasCameraClose');
         assert.strictEqual(stage.page,'cameraDetail');
         assert(!stage.view.cameraOutput);
-        console.log('PASS Atlas next camera and editor RHMI entry, shared draft, ordered save, back and stationary gate');
+        console.log('PASS Atlas camera output switches via touch, iDrive and RHMI, next camera, editor, ordered save, back and stationary gate');
     }finally{
         app._stopAtlasPreview(true);
         h.close();

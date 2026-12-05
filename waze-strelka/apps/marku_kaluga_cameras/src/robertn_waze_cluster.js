@@ -199,6 +199,7 @@ class WazeClusterApp extends OnlineApp {
         this._diagnosticSnapshot = null;
         this._cameraFeedback = null; this._cameraCommandTimer = null;
         this._cameraPending = null; this._cameraCommandSequence = 0;
+        this._cameraOutputPending = null;
         this._cameraClientId = 'strelka-'+Date.now().toString(36)+'-'+process.pid.toString(36)+'-'+(++cameraClientSequence).toString(36);
         this._cameraResultBlock = 0; this._cameraResultText = null;
         this._cameraCardTarget = 'hud'; this._cameraCardSelectionReason = null;
@@ -211,6 +212,10 @@ class WazeClusterApp extends OnlineApp {
         this._regionPage = null;
         this._tripImage = { key: null, context: null, wantedContext: null, file: null, uploadingFile: null, pending: null, rendering: null, sequence: 0 };
         this._atlasEntryOpen = null;
+        this._atlasExit = null;
+        this._atlasGeneration = 0;
+        this._atlasStackForeground = null;
+        this._pendingTile = null;
         this._atlasScale = new CenterScale();
         this._atlasGeoMap = atlasGeoMap.createMap();
         this._atlasPanels = {};
@@ -220,9 +225,7 @@ class WazeClusterApp extends OnlineApp {
         this._atlasReady = {};
         this._atlasProposals = {};
         this._atlasEditorStates = {};
-        this._atlasHistory = ['trip'];
-        this._atlasParents = {};
-        this._atlasReturns = {};
+        this._atlasVisits = [];
         this._atlasRequested = null;
         // OAP runs <app>/source/javascript/app.js and registers graphics
         // from <app>/rhmiData/resources, shared with its RHMI resource bundle.
@@ -309,26 +312,34 @@ class WazeClusterApp extends OnlineApp {
             return Promise.resolve(this.initialized()).then(() => this._syncActivity());
         }
         const foregroundStart = this._startedForeground();
+        const startGeneration = this._atlasGeneration;
+        if (!foregroundStart && !this._visible) this._atlasExit = true;
         return this._setupRhmi()
             .then(() => this._setupLanguage())
             .then(() => this._registerEntryPoints())
             .then(() => {
                 // A foreground start declares itself ACTIVE before initialized()
                 // reports the first app status, so the manager keeps it running.
-                if (foregroundStart) {
+                if (foregroundStart && this._atlasGeneration === startGeneration && !this._atlasExit) {
                     this.registerActive();
                 }
                 return this.initialized();
             })
             .then(() => {
-                if (foregroundStart) {
-                    this._sawForeground = true;
-                    this._setVisible(true);
+                if (this._atlasGeneration !== startGeneration) return;
+                const tile = this._pendingTile;
+                this._pendingTile = null;
+                if (tile) {
+                    this._onEntryPointExecute(tile);
+                    return;
                 }
+                if (!foregroundStart || this._atlasExit) return;
+                this._sawForeground = true;
+                this._setVisible(true);
                 const lastUuid = this.getLastExecutedEntryPointUuid &&
                     this.getLastExecutedEntryPointUuid();
                 if (lastUuid) this._onEntryPointExecute(lastUuid);
-                else if (foregroundStart && !this._atlasSurface) this._atlasVisible('trip', false, true, true);
+                else if (!this._atlasSurface) this._atlasVisible('trip', false, true, true);
             })
             // A ready GPS subscription can emit before initialized() lets us
             // report activity. Reconcile it also for a hidden RHMI start.
@@ -608,7 +619,9 @@ class WazeClusterApp extends OnlineApp {
             if (!keys.length) {
                 return;
             }
-            if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) {
+            this._atlasStackForeground = Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP');
+            if (this._atlasStackForeground) {
+                if (this._atlasExit) return;
                 this._sawForeground = true;
                 this._setVisible(true);
             } else if (this._sawForeground) {
@@ -734,11 +747,18 @@ class WazeClusterApp extends OnlineApp {
         return Number.isFinite(this._cameraSuppressStartedAt)&&elapsed>=0&&elapsed<450;
     }
 
-    _openCameraPage(page) {
+    _openCameraPage(page, caller) {
         if(!PAGE_STATES[page]||this._shutdownPromise)return Promise.resolve(false);
         this._cancelCameraHold('NAVIGATION');
         if(this._cameraPending&&page!=='calibration')this._cameraPending.returnOnSaved=false;
-        return this._navigateAtlas(page, false);
+        if(page===this._shownPage)return this._navigateAtlas(page,false);
+        const visit=caller||this._atlasCaller();
+        this._atlasVisits.push({destination:page,caller:visit});
+        return this._navigateAtlas(page,false).then(opened=>{
+            const last=this._atlasVisits[this._atlasVisits.length-1];
+            if(!opened&&last&&last.caller===visit)this._atlasVisits.pop();
+            return opened;
+        });
     }
 
     _openDiagnostics() {
@@ -749,14 +769,15 @@ class WazeClusterApp extends OnlineApp {
         return this._openCameraPage('diagnostics');
     }
 
-    _openCalibration(target) {
+    _openCalibration(target,caller) {
         if(target!=='hud'&&target!=='map')return Promise.resolve(false);
+        caller=caller||this._atlasCaller();
         this._flushAtlasInput();
         this._cancelCameraHold('TARGET_CHANGED');
         this._cameraCardTarget=target;this._cameraCardSelectionReason=null;
         this._renderCameraCard();
         // Selecting a profile never mutates settings or replaces another preview.
-        return this._openCameraPage('calibration');
+        return this._openCameraPage('calibration',caller);
     }
 
     _toggleCameraTest() {
@@ -787,9 +808,14 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _onEntryPointExecute(uuid) {
-        if (this._shutdownPromise || !this._rhmiStates.trip || !uuid) {
+        if (this._shutdownPromise || !uuid) return Promise.resolve();
+        if (!this._rhmiStates.trip) {
+            this._pendingTile = uuid;
             return Promise.resolve();
         }
+        this._atlasExit = null;
+        this._atlasStackForeground = null;
+        this._atlasGeneration++;
         const entry = { cancelled: false, nativeVisible: false, completed: false };
         this._atlasEntryOpen = entry;
         const canOpen = () => this._atlasEntryOpen === entry && !entry.cancelled &&
@@ -803,9 +829,7 @@ class WazeClusterApp extends OnlineApp {
         this._atlasSurface = null;
         this._atlasResumeSurface = null;
         this._atlasPanels = {};
-        this._atlasHistory = ['trip'];
-        this._atlasParents = {};
-        this._atlasReturns = {};
+        this._atlasVisits = [];
         this._atlasRequested = 'trip';
         this._shownPage = 'trip';
         this._pages = this._emptyPages();
@@ -872,14 +896,30 @@ class WazeClusterApp extends OnlineApp {
         } else if (!Object.keys(this._pages).some(key=>this._pages[key])) {
             this._hideTimer = setTimeout(() => {
                 this._hideTimer = null;
-                this._setVisible(false);
+                this._setVisible(false, page === 'trip' && this._shownPage === 'trip' && !this._atlasRequested);
             }, HIDE_SETTLE_MS);
         }
     }
 
-    _setVisible(visible) {
-        clearTimeout(this._hideTimer);this._hideTimer=null;
+    _setVisible(visible, exited) {
+        if (visible && (this._atlasExit || this._atlasStackForeground === false)) return;
+        // The manager can announce both app-hidden and state-hidden for BMW Back.
+        // Keep the root's settle timer until an actual page or foreground return.
+        const settlingRoot = !visible && !exited && this._hideTimer &&
+            this._shownPage === 'trip' && !this._atlasSurface && !this._atlasRequested;
+        if (!settlingRoot) {
+            clearTimeout(this._hideTimer);
+            this._hideTimer = null;
+        }
         if (!visible) {
+            this._pendingTile = null;
+            this._atlasGeneration++;
+            this._atlasRequested = null;
+            if (exited) {
+                this._atlasExit = true;
+                this._atlasResumeSurface = null;
+                this._atlasSurface = null;
+            }
             if (this._atlasEntryOpen) this._atlasEntryOpen.cancelled = true;
             this._atlasStage.forgetForeground();
             this._hideAtlas();
@@ -1079,6 +1119,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _cameraCommand(message) {
+        if(message&&message.cmd==='outputs'&&this._cameraOutputPending)return null;
         if(message&&message.cmd==='card-move'&&this._cameraPending)return;
         if(message&&message.cmd!=='card-move'){
             if(this._holdBridge.status().held)this._holdBridge.stopHeld('OTHER_COMMAND');
@@ -1101,7 +1142,9 @@ class WazeClusterApp extends OnlineApp {
         const targetName=message.target==='map'?'приборы':message.target==='hud'?'HUD':null;
         const pending={message:'Ожидание ответа: '+commandName+(targetName?' • '+targetName:''),command:message.cmd,target:message.target,requestId,pending:true};
         this._cameraFeedback=pending; this._cameraPending=pending;
+        if(message.cmd==='outputs')this._cameraOutputPending={requestId,cluster:message.cluster,hud:message.hud};
         if (!this._cameras.send(Object.assign({},message,{requestId}))) {
+            if(message.cmd==='outputs')this._cameraOutputPending=null;
             this._cameraPending=null; this._cameraFeedback={message:this._cameras.diagnostic()};
         }
         else {
@@ -1223,9 +1266,10 @@ class WazeClusterApp extends OnlineApp {
         this._write('cameraCalibrationTitle','Яндекс Стрелка · Настройка '+name);
         this._write('cameraPositionTitle','Яндекс Стрелка · Положение '+name);
         this._write('cameraHeadCalibration',name+' • настройка на стоянке');
-        this._write('cameraCardOutput','Вывод предупреждений на '+name);
-        this._setSelected('cameraCardOutput',!!(state.outputs||{})[target==='hud'?'hud':'cluster']);
-        this._setEnabled('cameraCardOutput',!!(state.capabilities||{}).outputs);
+        const outputKey=target==='hud'?'hud':'cluster', output=(state.outputs||{})[outputKey];
+        this._write('cameraCardOutput','Вывод предупреждений на '+name+(typeof output==='boolean'?'':' • состояние неизвестно'));
+        if(typeof output==='boolean')this._setSelected('cameraCardOutput',output);
+        this._setEnabled('cameraCardOutput',!!cameraView.outputCommand(state,outputKey));
         const ownTest=test.active&&test.target===target;
         this._write('cameraTestStart',ownTest?'Скрыть тест '+name:'Показать тест '+name+' • до остановки');
         this._write('cameraPositionTest',ownTest?'Скрыть тест '+name:'Показать тест '+name);
@@ -1264,6 +1308,16 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _refreshCameraFeedback() {
+        // Both outputs share one service write. Wait for its result before
+        // constructing another command from the confirmed sibling value.
+        const output=this._cameraOutputPending;
+        if(output){
+            const camera=this._cameras, state=camera.state||{}, confirmed=state.outputs||{}, result=state.commandResult||{};
+            if(camera.link!=='up' || confirmed.cluster===output.cluster&&confirmed.hud===output.hud ||
+                result.requestId===output.requestId && CAMERA_TERMINAL_PHASES.includes(result.phase) ||
+                camera.commandError && camera.commandErrorRequestId===output.requestId)
+                this._cameraOutputPending=null;
+        }
         const pending=this._cameraPending;
         if(!pending)return;
         const state=this._cameras.state||{}, preview=(state.displayTest||{}).result;
@@ -1289,7 +1343,7 @@ class WazeClusterApp extends OnlineApp {
             this._cameraFeedback.phase==='finished'){
             const state=this._cameras.state||{};
             if(state.displayTest&&state.displayTest.active===false&&state.storage&&state.storage.settingsSaved===true&&state.storage.persistent===true)
-                this._openCameraPage('cameras');
+                this._returnAtlas('calibration');
             else if(!state.storage||state.storage.settingsSaved!==true||state.storage.persistent!==true)
                 this._cameraFeedback.message+=' • Сохранение в автомобиле не подтверждено; оставайтесь в настройке';
             else this._cameraFeedback.message+=' • Остановка теста не подтверждена; оставайтесь в настройке';
@@ -1595,22 +1649,24 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _navigateAtlas(page,edit) {
+        if (this._atlasExit || this._atlasStackForeground === false) return Promise.resolve(false);
+        const generation = this._atlasGeneration;
         const name=PAGE_STATES[page]+(edit?'_AtlasEditor':'');
-        const origin=this._shownPage;
-        if(!edit&&origin!==page && this._atlasHistory.indexOf(page)<0)this._atlasParents[page]=origin;
         this._atlasRequested=page;
         return Promise.resolve(this.rhmiApplication.openState(name)).then(()=>{
+            if (generation !== this._atlasGeneration || this._atlasExit) return false;
             if(this._visible && this._atlasRequested===page && this._atlasSurface!==(edit?'Edit':'')+ATLAS_IDS[page])
                 this._atlasVisible(page,edit,true);
             return true;
         },error=>{
-            if(this._atlasRequested===page)this._atlasRequested=null;
+            if(generation===this._atlasGeneration && this._atlasRequested===page)this._atlasRequested=null;
             logger.warn('Atlas navigation: '+(error&&error.message));
             return false;
         });
     }
 
     _atlasVisible(page,edit,visible,fromTile) {
+        if (visible && (this._atlasExit || this._atlasStackForeground === false)) return;
         const stem=(edit?'Edit':'')+ATLAS_IDS[page];
         if (visible && page === 'trip') {
             const entry = this._atlasEntryOpen;
@@ -1628,20 +1684,13 @@ class WazeClusterApp extends OnlineApp {
         if(!visible && this._atlasSurface!==stem)return;
         if(!visible || this._atlasSurface!==stem)this._flushAtlasInput();
         if(visible){
-            const last=this._atlasHistory[this._atlasHistory.length-1];
-            const origin=this._atlasParents[last];
-            const cameraPanel=this._atlasPanels.cameraDetail;
-            if(!edit && !this._atlasRequested && last==='cameraDetail' && page==='trip' && cameraPanel && cameraPanel.cameraOutput){
-                const restore=cameraPanel.cameraFrom==='cameraDetail';
-                this._atlasPanels.cameraDetail={sheet:0,edit:null};
-                if(restore){this._navigateAtlas('cameraDetail',false);return;}
-            }
-            if(!edit && !this._atlasRequested && page===ATLAS_PARENT[last] && this._resumeAtlasSection(last))return;
-            if(!edit && !this._atlasRequested && origin && page===ATLAS_PARENT[last] && page!==origin){
-                // BMW's Back selects the statically declared parent. A section
-                // also reachable from another tile returns to its actual caller.
-                this._navigateAtlas(origin,false);
-                return;
+            const last=this._shownPage;
+            if(!fromTile && !edit && !this._atlasRequested){
+                if(page===ATLAS_PARENT[last]){
+                    if(this._returnAtlas(last,page))return;
+                }else if(page===last && (this._atlasPanels[page]||{}).edit){
+                    this._atlasStage.retryOnReturn();
+                }
             }
             this._atlasRequested=null;
             if(this._atlasSurface && this._atlasSurface!==stem){
@@ -1650,9 +1699,6 @@ class WazeClusterApp extends OnlineApp {
             }
             this._atlasSurface=stem;
             if(!fromTile)this._atlasResumeSurface=stem;
-            const previous=this._atlasHistory.lastIndexOf(page);
-            if(previous>=0)this._atlasHistory.length=previous+1;
-            else this._atlasHistory.push(page);
             if(!edit && this._atlasPanels[page] && this._atlasPanels[page].edit){
                 this._atlasStage.focus[page]='atlasEdit:'+this._atlasPanels[page].edit;
                 this._atlasPanels[page].edit=null;
@@ -1766,14 +1812,40 @@ class WazeClusterApp extends OnlineApp {
         this._tripImage.generation=(this._tripImage.generation||0)+1;
     }
 
-    _resumeAtlasSection(page) {
-        const caller=this._atlasReturns[page];
-        if(!caller)return false;
-        delete this._atlasReturns[page];
-        this._atlasPanels[caller.page]=caller.panel;
-        if(caller.page==='calibration'||caller.page==='position'||caller.panel.cameraOutput)this._cameraCardTarget=caller.target;
-        this._atlasStage.focus[caller.page]=caller.focus;
-        this._navigateAtlas(caller.page,!!caller.panel.edit);
+    _atlasCaller(focus) {
+        const page=this._shownPage;
+        const panel=Object.assign({sheet:0,edit:null},this._atlasPanels[page]);
+        return {page,panel,target:this._cameraCardTarget,focus:focus||this._atlasStage.focus[page]};
+    }
+
+    _returnAtlas(page,nativeParent) {
+        const visit=this._atlasVisits[this._atlasVisits.length-1];
+        const caller=visit && visit.destination===page ? this._atlasVisits.pop().caller :
+            {page:ATLAS_PARENT[page],panel:null};
+        if(!caller.page)return false;
+        this._atlasStage.retryOnReturn();
+        if(page==='cameraDetail' && (this._atlasPanels[page]||{}).cameraOutput){
+            this._stopAtlasPreview(true);
+            this._atlasPanels[page]={sheet:0,edit:null};
+        }
+        if(caller.panel){
+            this._atlasPanels[caller.page]=caller.panel;
+            this._atlasStage.focus[caller.page]=caller.focus;
+            this._cameraCardTarget=caller.target;
+            this._renderCameraCard();
+        }
+        const edit=!!(caller.panel&&caller.panel.edit);
+        if(nativeParent===caller.page && !edit)return false;
+        if(nativeParent){
+            // Let BMW finish hiding the old state before restoring a logical
+            // child that shares that same native state (camera editor or sheet).
+            Promise.resolve().then(()=>{
+                if(this._visible&&!this._shutdownPromise&&this._shownPage===page&&!this._atlasRequested)
+                    this._navigateAtlas(caller.page,edit);
+            });
+        }else if(caller.page===page && !edit){
+            this._renderAtlas();
+        }else this._navigateAtlas(caller.page,edit);
         return true;
     }
 
@@ -1788,20 +1860,20 @@ class WazeClusterApp extends OnlineApp {
             return;
         }
         if(name==='atlasCameraOpen'){
-            this._atlasPanels.cameraDetail={sheet:0,edit:null,cameraOutput:'all',cameraFrom:page};
+            const caller=this._atlasCaller(name);
+            this._atlasPanels.cameraDetail={sheet:0,edit:null,cameraOutput:'all'};
             stage.focus.cameraDetail='atlasPreviewStart';
-            if(page==='cameraDetail'){this._renderAtlas();return;}
-            return this._openCameraPage('cameraDetail');
+            if(page==='cameraDetail'){
+                this._atlasVisits.push({destination:page,caller});
+                this._renderAtlas();
+                return;
+            }
+            return this._openCameraPage('cameraDetail',caller);
         }
         const cameraPanel=page==='cameraDetail'&&this._atlasPanels.cameraDetail;
         if(cameraPanel && cameraPanel.cameraOutput){
             if(name==='atlasCameraClose'||name==='atlasBack'){
-                this._stopAtlasPreview(true);
-                const previous=cameraPanel.cameraFrom;
-                this._atlasPanels.cameraDetail={sheet:0,edit:null};
-                stage.focus[previous]='atlasCameraOpen';
-                if(previous==='cameraDetail'){this._renderAtlas();return;}
-                return this._openCameraPage('trip');
+                return this._returnAtlas(page);
             }
             if(name==='atlasPreviewStart'){
                 this._startAtlasPreview();this._renderAtlas();return;
@@ -1817,9 +1889,8 @@ class WazeClusterApp extends OnlineApp {
             }
             if(name==='atlasPreviewHud'||name==='atlasPreviewMap'){
                 this._stopAtlasPreview(true);
-                this._atlasReturns.calibration={page,panel:Object.assign({},cameraPanel),target:this._cameraCardTarget,
-                    focus:'atlasPreviewStart'};
-                return this._openCalibration(name==='atlasPreviewHud'?'hud':'map');
+                this._atlasPanels.calibration={sheet:0,edit:null};
+                return this._openCalibration(name==='atlasPreviewHud'?'hud':'map',this._atlasCaller(name));
             }
             const scale=/^atlasValue:cameraCardScale:([0-9]+)$/.exec(name);
             if(scale){this._setAtlasPreviewScale(Number(scale[1]));return;}
@@ -1828,26 +1899,51 @@ class WazeClusterApp extends OnlineApp {
                 this._renderAtlas();return;
             }
         }
+        const output=/^atlasCameraOutput:(hud|map):([01])$/.exec(name);
+        if(page==='cameraDetail' && output){
+            const key=output[1]==='hud'?'hud':'cluster';
+            const desired=output[2]==='1';
+            const message=cameraView.outputCommand(this._cameras.link==='up'&&this._cameras.state,key);
+            if(message && message[key]===desired)this._cameraCommand(message);
+            return;
+        }
         if(name==='atlasExit'){
+            if (this._atlasExit) return;
+            const exit = {};
+            this._atlasExit = exit;
             return this.rhmiApplication.closeState(PAGE_STATES.trip)
-                .then(()=>{if(stage.focus.trip==='atlasExit')delete stage.focus.trip;})
-                .catch(error=>logger.warn('Atlas exit: '+error.message));
+                .then(()=>{
+                    if (this._atlasExit !== exit) return;
+                    this._setVisible(false, true);
+                    if(stage.focus.trip==='atlasExit')delete stage.focus.trip;
+                })
+                .catch(error=>{
+                    if (this._atlasExit === exit) this._atlasExit = null;
+                    logger.warn('Atlas exit: '+error.message);
+                });
         }
         if(item.kind==='section'){
             const destination=item.destination;
+            const panel=this._atlasPanels[page]||{};
+            const caller=this._atlasCaller(panel.edit?'atlasSlider:'+panel.edit:stage.contentFocus[page]||name);
             if(destination==='trip'){
-                this._atlasParents={};
-                this._atlasReturns={};
-                this._atlasHistory=['trip'];
-            }else if(destination!==page){
-                const panel=Object.assign({sheet:0,edit:null},this._atlasPanels[page]);
-                this._atlasReturns[destination]={page,panel,target:this._cameraCardTarget,
-                    focus:panel.edit?'atlasSlider:'+panel.edit:stage.contentFocus[page]};
+                this._atlasVisits=[];
+                this._atlasPanels={};
+                stage.retryOnReturn();
+            }else if(destination===page){
+                // Reselecting a section opens its first sheet. Discard only
+                // the visits between its sheets, retaining the actual parent.
+                while(this._atlasVisits.length){
+                    const visit=this._atlasVisits[this._atlasVisits.length-1];
+                    if(visit.destination!==page || visit.caller.page!==page)break;
+                    this._atlasVisits.pop();
+                }
             }
             delete stage.focus[destination];
             this._atlasPanels[destination]={sheet:0,edit:null};
             if(destination==='diagnostics'){this._diagPage=0;this._diagBlock=0;this._diagServiceTab=false;this._diagnosticSnapshot=null;}
-            this._openCameraPage(destination);
+            if(destination==='trip')this._navigateAtlas('trip',false);
+            else this._openCameraPage(destination,caller);
             return;
         }
         if(page==='main' && (name.startsWith('atlasMap') || name.startsWith('atlasValue:atlasCenterMapScale:'))){
@@ -1866,7 +1962,7 @@ class WazeClusterApp extends OnlineApp {
         }
         if(name==='atlasCompositionOpen:hud'||name==='atlasCompositionOpen:map'){
             this._atlasPanels.calibration={sheet:2,edit:null};
-            this._openCalibration(name.split(':')[1]);
+            this._openCalibration(name.split(':')[1],this._atlasCaller(name));
             return;
         }
         if(name.indexOf('atlasComposition:')===0){
@@ -1877,25 +1973,25 @@ class WazeClusterApp extends OnlineApp {
             return;
         }
         const panel=this._atlasPanels[page]||{sheet:0,edit:null};
-        if(page==='main' && name==='atlasBack' && !panel.edit && panel.sheet>0){
-            this._atlasPanels.main={sheet:0,edit:null};
-            stage.focus.main='atlasSheet:1';
-            this._renderAtlas();
-            return;
-        }
-        if(name==='atlasBack'&&!panel.edit){
-            if(this._resumeAtlasSection(page))return;
-            const from=this._atlasHistory[this._atlasHistory.length-2]||ATLAS_PARENT[page];
-            if(from)this._navigateAtlas(from,false);
-            return;
-        }
+        if(name==='atlasBack'&&!panel.edit)return this._returnAtlas(page);
         const next=page!=='trip'&&atlasDetail.reducePanel(panel,name==='atlasBack'?'atlasEditClose':name,stage.view);
         if(next){
+            if(page==='main' && next.sheet!==panel.sheet){
+                const previous=this._atlasVisits[this._atlasVisits.length-1];
+                if(previous && previous.destination===page && previous.caller.page===page && previous.caller.panel.sheet===next.sheet)
+                    return this._returnAtlas(page);
+                this._atlasVisits.push({destination:page,caller:this._atlasCaller(name)});
+            }
+            if(panel.edit&&!next.edit)stage.retryOnReturn();
             this._atlasPanels[page]=next;
             if(!!next.edit!==!!panel.edit && this._atlasEditorStates[page]){
                 stage.focus[page]=next.edit?'atlasSlider:'+next.edit:'atlasEdit:'+panel.edit;
+                const visit=this._atlasGeneration;
                 this._navigateAtlas(page,!!next.edit).then(opened=>{
-                    if(!opened){this._atlasPanels[page]=panel;this._renderAtlas();}
+                    if(!opened && this._atlasGeneration===visit && this._atlasPanels[page]===next){
+                        this._atlasPanels[page]=panel;
+                        this._renderAtlas();
+                    }
                 });
             }else this._renderAtlas();
             return;
@@ -1933,7 +2029,10 @@ class WazeClusterApp extends OnlineApp {
             event = {row};
         }
         const component = this._components[command];
-        if (component && this._written['enabled:' + command] !== false) component.emit('action', event);
+        if (component && this._written['enabled:' + command] !== false) {
+            stage.focus[page]=item.focusKey||name;
+            component.emit('action',event);
+        }
     }
 
     _renderAtlas() {

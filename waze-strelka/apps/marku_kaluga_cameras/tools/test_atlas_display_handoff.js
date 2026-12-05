@@ -35,6 +35,116 @@ class Display extends EventEmitter {
     tap(target) { this.point(1, target); this.point(3, target); }
 }
 
+const {create} = require('./ui_harness.js');
+const HOME_STATE = 'ST_OnlineApps_StrelkaTrip';
+const CAMERA_STATE = 'ST_OnlineApps_StrelkaCamera';
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function stayClosed(hardwareBack) {
+    const h = create(), app = h.app, stage = app._atlasStage;
+    stage.driver = Display;
+    h.rhmi.openEntryState = () => h.enter(HOME_STATE);
+    try {
+        await app._setupRhmi();
+        await app._onEntryPointExecute('mayak');
+        const display = stage.gpu;
+        display.state(true);
+        assert(stage.isInteractive());
+        if (hardwareBack) {
+            await h.back();
+            app.emit('changeVisibility', {visible:false});
+            h.rhmi.emit('applicationStackChanged', {OTHER_APP:1});
+            await wait(850);
+        } else {
+            await app._atlasAction('atlasExit');
+        }
+        const opened = h.rhmi.opened.length;
+        h.setState({enabled:true, gpsFix:{speedKmh:44}});
+        app._gpsBridge.emit('change');
+        h.rhmi.emit('restoreHmi');
+        display.state(true);
+        app.emit('changeVisibility', {visible:true});
+        h.byName[CAMERA_STATE].emit('visible', {visible:true});
+        h.byName[HOME_STATE].emit('visible', {visible:true});
+        h.rhmi.emit('applicationStackChanged', {ROOT_APP:1});
+        await wait(0);
+        assert(!app._visible && !stage.page && !stage.isInteractive() && !display.visible,
+            'late RHMI and display events must leave the completed visit closed');
+        assert.strictEqual(h.rhmi.opened.length, opened);
+        await app._onEntryPointExecute('mayak');
+        assert.strictEqual(app._shownPage, 'trip');
+        assert(app._visible && stage.page === 'trip');
+    } finally { stage.close(); h.close(); }
+}
+
+async function shortOverlay() {
+    const h = create(), app = h.app, stage = app._atlasStage;
+    stage.driver = {available:() => false};
+    h.rhmi.openEntryState = () => h.enter(HOME_STATE);
+    try {
+        await app._setupRhmi();
+        await app._onEntryPointExecute('mayak');
+        h.byName[HOME_STATE].emit('visible', {visible:false});
+        h.rhmi.emit('applicationStackChanged', {OTHER_APP:1});
+        app.emit('changeVisibility', {visible:true});
+        h.byName[CAMERA_STATE].emit('visible', {visible:true});
+        assert(!app._visible && !stage.page, 'a page echo cannot override a foreign foreground');
+        h.rhmi.emit('applicationStackChanged', {ROOT_APP:1});
+        await wait(850);
+        assert(app._visible && stage.page === 'trip', 'quick overlay recovery cancels a pending root exit');
+    } finally { stage.close(); h.close(); }
+}
+
+async function staleNavigation(rejectPrevious) {
+    const h = create(), app = h.app, stage = app._atlasStage;
+    stage.driver = {available:() => false};
+    h.rhmi.openEntryState = () => h.enter(HOME_STATE);
+    try {
+        await app._setupRhmi();
+        await app._onEntryPointExecute('mayak');
+        const open = h.rhmi.openState;
+        const pending = [];
+        h.rhmi.openState = name => name === CAMERA_STATE
+            ? new Promise((resolve, reject) => pending.push({resolve, reject})) : open(name);
+        const first = app._navigateAtlas('cameraDetail', false);
+        await app._atlasAction('atlasExit');
+        await app._onEntryPointExecute('mayak');
+        const second = app._navigateAtlas('cameraDetail', false);
+        assert.strictEqual(pending.length, 2);
+        if (rejectPrevious) pending[0].reject(new Error('previous visit'));
+        else pending[0].resolve();
+        assert.strictEqual(await first, false);
+        assert.strictEqual(stage.page, 'trip');
+        assert.strictEqual(app._atlasRequested, 'cameraDetail', 'only the current request may finish');
+        pending[1].resolve();
+        assert.strictEqual(await second, true);
+        assert.strictEqual(stage.page, 'cameraDetail');
+    } finally { stage.close(); h.close(); }
+}
+
+async function backgroundLaunch() {
+    const h = create(), app = h.app, stage = app._atlasStage;
+    stage.driver = {available:() => false};
+    app.startReason = 'BACKGROUND';
+    app.getAppId = () => h.manifest.id;
+    app.getLastExecutedEntryPointUuid = () => 'previous-tile';
+    app._profiles.start = app._gpsBridge.start = app._speedBridge.start = () => {};
+    app._navigationBridge.start = app._holdBridge.start = app._gongPlayer.probe = () => {};
+    app._setupLanguage = app._registerEntryPoints = app.initialized = () => Promise.resolve();
+    h.rhmi.openEntryState = () => h.enter(HOME_STATE);
+    try {
+        await app._appInitialized();
+        h.rhmi.emit('applicationStackChanged', {ROOT_APP:1});
+        h.byName[HOME_STATE].emit('visible', {visible:true});
+        await wait(0);
+        assert(!app._visible && !stage.page && h.rhmi.opened.length === 0,
+            'a background launch cannot replay a tile UUID saved by the manager');
+        app.emit('entryPointExecute', 'fresh-tile');
+        await wait(0);
+        assert(app._visible && stage.page === 'trip' && h.rhmi.opened.length === 1);
+    } finally { stage.close(); h.close(); }
+}
+
 function stageHandoff() {
     const actions = [];
     const stages = [];
@@ -91,6 +201,53 @@ function stageHandoff() {
         assert.strictEqual(stage.owns(), false, 'rejected PLACE dimensions cannot claim input');
         assert.strictEqual(stage.isInteractive(), false);
         assert.deepStrictEqual(display.rects, []);
+    } finally {
+        stage.close();
+    }
+}
+
+
+async function foregroundFlapping() {
+    const changes = [];
+    const stage = new Stage(null, () => {}, () => changes.push(stage.isInteractive()), Display);
+    const model = home.model(null);
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    try {
+        stage.set('trip', model, 'initial');
+        const original = stage.gpu;
+        original.state(true);
+        assert(stage.isInteractive());
+        const focused = stage.selected(targets('trip', model));
+        stage.focus.trip = focused.focusKey || focused.command;
+
+        original.state(false, false);
+        assert(!stage.isInteractive(), 'iDrive receives input immediately on foreground loss');
+        original.state(true);
+        assert(!stage.isInteractive(), 'a short return of the old surface cannot take input');
+        await pause(40);
+        original.state(false, false);
+        original.state(true);
+        original.state(false, false);
+        await pause(300);
+        assert.strictEqual(stage.gpu, original, 'foreground jitter must not reconnect in the background');
+        assert.deepStrictEqual(changes.filter(Boolean), [true], 'fallback is not replaced on each pulse');
+
+        original.state(false, true);
+        await pause(325);
+        const reopened = stage.gpu;
+        assert.notStrictEqual(reopened, original, 'stable foreground creates a connection with a fresh frame');
+        assert(reopened.commands.includes('frame'));
+        original.state(true);
+        assert(!stage.isInteractive(), 'retired connection cannot show the old frame');
+        reopened.state(true);
+        assert(stage.isInteractive());
+        assert.strictEqual(stage.focus.trip, focused.focusKey || focused.command, 'logical focus survives the handoff');
+
+        reopened.state(false, true);
+        stage.set(null, null, null);
+        await pause(325);
+        assert(!stage.isInteractive());
+        assert.strictEqual(stage.gpu, reopened, 'leaving the page cancels pending recovery');
     } finally {
         stage.close();
     }
@@ -208,4 +365,11 @@ stageHandoff();
 reenterWithFrameWaiting();
 layerNegotiation();
 if (!process.env.MGU_RENDERD_SOCKET) preferStoreRenderer();
-console.log('PASS Mayak display handoff: layer negotiation, viewport and input ownership, stale foreground, interrupted frame, gestures and socket priority');
+foregroundFlapping().then(backgroundLaunch)
+    .then(() => stayClosed(false)).then(() => stayClosed(true))
+    .then(shortOverlay).then(() => staleNavigation(false)).then(() => staleNavigation(true)).then(() => {
+    console.log('PASS Mayak display handoff, foreground recovery, background launch, exit and stale OPEN callbacks');
+}).catch(error => {
+    console.error(error.stack || error);
+    process.exitCode = 1;
+});

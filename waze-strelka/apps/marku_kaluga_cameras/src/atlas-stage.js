@@ -20,6 +20,7 @@ const {RenderClient}=require(path.join(kit,'renderd.js'));
 const width=1600,height=520;
 const summaryHeight=240;
 const RENDER_DEADLINE_MS=1500;
+const FOREGROUND_SETTLE_MS=250;
 function drawPng(draw,frameHeight) {
     const canvas=new Canvas(width,frameHeight||height);
     draw(canvas);
@@ -162,6 +163,8 @@ class Stage {
         this.socketProbe=null;
         this.renderDeadline=null;
         this.rendererStalled=false;
+        this.recoveringForeground=false;
+        this.foregroundTimer=null;
         this.gpu=null;this.page=null;this.view=null;this.focus={};this.contentFocus={};this.key=null;this.pressed=null;
         this.hold=null;
         this.sliderPreview=null;this.drag=null;this.nudge=null;this.nudgeTimer=null;this.lastCcu=null;this.placement=null;this.blocked=false;this.dirty=false;
@@ -191,6 +194,11 @@ class Stage {
     }
     beginVisit() {
         this.rendererStalled=false;
+    }
+    retryOnReturn() {
+        // A stalled connection is retired by the watchdog. A deliberate Back
+        // or Home lets the current visit try again without a telemetry retry loop.
+        if(this.rendererStalled && this.page)this.rendererStalled=false;
     }
     findRenderer() {
         if(this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
@@ -222,6 +230,14 @@ class Stage {
             if(gpu!==this.gpu)return;
             const previous=this.isInteractive();
             if(!s.onScreen)this.awaitHidden=false;
+            if(previous && (!s.front || !s.onScreen)){
+                this.recoveringForeground=true;
+                this.awaitHidden=!!s.onScreen;
+                this.clearRenderDeadline();
+                gpu.claim([]);
+                gpu.show(false);
+            }
+            if(this.recoveringForeground)this.waitForForeground(gpu,s.front);
             this.confirmedFront=!!(this.page&&gpu.visible&&s.front&&s.onScreen&&!this.awaitHidden);
             this.front=!!(this.confirmedFront&&sameSize(this.placement,gpu.screen));
             if(!this.front){
@@ -286,8 +302,31 @@ class Stage {
         },RENDER_DEADLINE_MS);
         if(this.renderDeadline.unref)this.renderDeadline.unref();
     }
+    waitForForeground(gpu,front) {
+        if(!front){
+            clearTimeout(this.foregroundTimer);
+            this.foregroundTimer=null;
+            return;
+        }
+        if(this.foregroundTimer)return;
+        // The native renderer reports foreground even while our layer is hidden.
+        // Leave the BMW controls usable until foreground has settled.
+        this.foregroundTimer=setTimeout(()=>{
+            this.foregroundTimer=null;
+            this.recoveringForeground=false;
+            if(gpu!==this.gpu || !this.owns())return;
+            // SHOW on the old connection can expose its previous frame and
+            // report it on screen before the latest page has been drawn.
+            const suspended=this.suspended;
+            this.release();
+            this.disconnectRenderer();
+            this.suspended=suspended;
+            if(!suspended)this.findRenderer();
+        },FOREGROUND_SETTLE_MS);
+        if(this.foregroundTimer.unref)this.foregroundTimer.unref();
+    }
     present() {
-        if(this.suspended)return;
+        if(this.suspended || this.recoveringForeground)return;
         const gpu=this.gpu;
         if(!this.owns()){
             if(this.placement){this.forgetForeground();this.release();this.invalidate();}
@@ -487,6 +526,9 @@ class Stage {
         clearTimeout(this.socketProbe);
         this.socketProbe=null;
         this.clearRenderDeadline();
+        clearTimeout(this.foregroundTimer);
+        this.foregroundTimer=null;
+        this.recoveringForeground=false;
         const gpu=this.gpu;
         if(gpu){
             if(gpu.ready)gpu.claim([]);

@@ -37,6 +37,31 @@ check('output command preserves other display and waits for server state', () =>
     assert.deepStrictEqual(outputCommand(s, 'hud'), { cmd: 'outputs', cluster: true, hud: true });
     assert.deepStrictEqual(s.outputs, { cluster: true, hud: false });
 });
+check('camera output changes require two confirmed booleans and preserve the other display', () => {
+    const detail = require('../apps/marku_kaluga_cameras/src/atlas-detail');
+    function verify(outputs, target, expected) {
+        const state = { capabilities: { outputs: true }, outputs };
+        assert.deepStrictEqual(outputCommand(state, target), expected);
+        const view = detail.model('calibration', {
+            state, target: target === 'cluster' ? 'map' : 'hud', atlasPanel: { sheet: 1 }
+        });
+        const toggle = view.buttons.find(button => button.source === 'cameraCardOutput');
+        assert.strictEqual(toggle.enabled, expected !== null);
+    }
+    for (const target of ['hud', 'cluster']) {
+        for (const outputs of [undefined, {}, { hud: false }, { cluster: true },
+            { cluster: true, hud: null }, { cluster: 0, hud: false }]) {
+            verify(outputs, target, null);
+        }
+        for (const cluster of [false, true]) {
+            for (const hud of [false, true]) {
+                const expected = { cmd: 'outputs', cluster, hud };
+                expected[target] = !expected[target];
+                verify({ cluster, hud }, target, expected);
+            }
+        }
+    }
+});
 check('database attribution/date/count and active warning are rendered', () => {
     const s = { database: { source: 'OpenStreetMap', updated: '2026-11-05T09:00:00Z', count: 27 },
         alert: { type: 'speed', limit: 60, distance: 417 } };

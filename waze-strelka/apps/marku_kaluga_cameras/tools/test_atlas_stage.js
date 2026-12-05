@@ -24,7 +24,7 @@ class Display extends EventEmitter {
     claim(rects) { this.rects = rects; }
     grab(on) { this.grabbing = on; }
     frame(recorder) { assert(recorder.words().length > 50); this.frameSent=recorder; this.frames++; }
-    front(on) { this.onScreen = on; this.emit('state',{front:on,onScreen:on}); }
+    front(on,onScreen=on) { this.onScreen=onScreen; this.emit('state',{front:on,onScreen}); }
     knob(counter,button,tilt) {
         this.emit('ccu',{frontRotaryEncoderOperation:counter,frontRotaryEncoderPushButton:button,frontRotaryEncoderDeflection:tilt||0});
     }
@@ -123,6 +123,18 @@ async function stalledRenderer() {
         await tick();
         assert.strictEqual(app._shownPage,'main','controls work immediately in the native fallback');
         assert.strictEqual(handshakes,2,'changing pages does not retry the failed renderer');
+        press(h,'atlasBack');
+        await tick();
+        assert.strictEqual(app._shownPage,'trip');
+        assert.strictEqual(handshakes,3,'Back can recover graphics inside the same visit');
+        const recovered=stage.gpu;
+        display.front(true);
+        assert(!stage.isInteractive(),'a retired renderer cannot take the input');
+        recovered.acknowledge();
+        recovered.front(true);
+        assert(stage.isInteractive());
+        assert(!slot(h,'tripMaps').visible,'the recovered graphical home owns input');
+
     } finally {
         stage.close();
         h.close();
@@ -299,6 +311,54 @@ async function visibilityRecovery() {
         stage.close();
         h.close();
     }
+}
+
+async function foregroundFlapping() {
+    const h=create(), app=h.app, stage=app._atlasStage;
+    stage.driver=Display;
+    const wait=()=>new Promise(resolve=>setTimeout(resolve,300));
+    try {
+        await app._setupRhmi();
+        await h.enter(HOME);
+        const display=stage.gpu;
+        display.front(true);
+        assert(stage.isInteractive());
+        display.knob(0,0);
+        display.knob(1,0);
+        const selected=stage.focus.trip;
+
+        display.front(false);
+        assert(!display.grabbing && !display.visible);
+        assert.deepStrictEqual(display.rects,[]);
+        assert(slot(h,'tripCamera').visible);
+        for(let i=0;i<4;i++){
+            // Queued positive reports cannot steal input from the native UI.
+            display.front(true);
+            stage.present();
+            assert(!stage.isInteractive() && !display.visible && slot(h,'tripCamera').visible);
+            display.front(false);
+        }
+        await wait();
+        assert(!display.visible,'Mayak stays hidden behind a different app');
+        display.front(true,false);
+        await wait();
+        const restored=stage.gpu;
+        assert.notStrictEqual(restored,display,'start a new session to avoid showing a cached old frame');
+        display.front(true);
+        assert(restored.visible && !restored.grabbing && slot(h,'tripCamera').visible,
+            'only the new renderer can confirm its first frame, with RHMI still usable');
+        restored.front(true);
+        assert(stage.isInteractive() && !slot(h,'tripCamera').visible);
+        assert.strictEqual(stage.focus.trip,selected,'the selected Mayak item survives');
+        verifyEdges(restored);
+
+        restored.front(true,false);
+        assert(!restored.visible && !restored.grabbing,'a covered frame loses control even while in front');
+        app.emit('changeVisibility',{visible:false});
+        await wait();
+        assert.strictEqual(stage.gpu,restored,'a pending recovery cannot reconnect after the page closes');
+        assert(!restored.visible && !restored.grabbing);
+    } finally { stage.close(); h.close(); }
 }
 
 async function graphics() {
@@ -716,7 +776,9 @@ async function phoneMapControls() {
         press(h,'atlasSheet:3');
         assert(!stage.view.buttons.some(b=>b.source==='wocHudSize'||b.command==='wocHudRight'),
             'the fixed instrument slot has no HUD placement actions');
-        press(h,'atlasBack');assert.strictEqual(stage.view.sheet,0);
+        for(const previous of [2,1,0]){
+            press(h,'atlasBack');assert.strictEqual(stage.view.sheet,previous);
+        }
         press(h,'atlasMapOutput:cluster:1');
         await settle();
         control.render.link='down';
@@ -763,6 +825,23 @@ async function phoneMapControls() {
         press(h,'wocRestart');
         assert.deepStrictEqual(restore.map(m=>m.cmd),['apply','reboot']);
         assert(!key('wocRestart'),'reboot is sent once');
+
+        control._onPatch({ev:'reboot-reply',ok:false}); // Release the prior restart request in this fixture.
+        control._onPatch({ev:'status',state:'patched',removable:true,aa:{state:'original'}});
+        app._render();
+        assert(key('wocDisable'),'patch removal is offered on the recovery sheet');
+        assert.strictEqual(slot(h,'wocDisable').visible,true,'patch removal is reachable with no graphical renderer');
+        const beforeRevert=restore.length;
+        press(h,'wocDisable');
+        assert.deepStrictEqual(restore.slice(beforeRevert),[{cmd:'revert'}]);
+        control._onPatch({ev:'status',state:'patched',pending:'revert',removable:false,carplay:'deferred',aa:{state:'original'}});
+        app._render();
+        assert(!key('wocDisable'),'do not request another removal while one is already pending');
+        press(h,'wocRestart');
+        assert.deepStrictEqual(restore.slice(beforeRevert).map(m=>m.cmd),['revert','reboot']);
+        control._onPatch({ev:'status',state:'original',removable:false,aa:{state:'original'}});
+        app._render();
+        assert(!key('wocDisable'),'removal is disabled when the stock service is restored');
     } finally {
         stage.close();control._clearAskedOutput();h.close();
         const file=path.join(dir,'atlasCenterMapScale.json');
@@ -778,6 +857,7 @@ async function run() {
     await foregroundStartup();
     await cancelledStartupEntry();
     await visibilityRecovery();
+    await foregroundFlapping();
     await phoneMapControls();
     await graphics();
     await continuousNavigation('hide-first');

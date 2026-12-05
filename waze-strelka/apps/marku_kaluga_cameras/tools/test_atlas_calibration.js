@@ -145,5 +145,71 @@ async function checkDispatch() {
         assert.strictEqual(h.commands[h.commands.length-1].target,'map');
     } finally {h.close();}
 }
+async function checkReturnPaths(order) {
+    const h=harness.create(), app=h.app, view=app._atlasStage, state=service();
+    const act=name=>{delete app._lastPress[name];return app._atlasAction(name);};
+    const selected=()=>view.selected(stage.targets(view.page,view.view)).command;
+    try{
+        await app._setupRhmi();
+        h.setState(state);
+        await h.enter(h.ui.containers[113].name,order);
+        act('tripMaps');
+        act('atlasSheet:6');
+        await h.back();
+        assert.strictEqual(view.view.sheet,0);
+        assert.strictEqual(selected(),'atlasSheet:6');
+        act('atlasSheet:1');
+        act('atlasSheet:2');
+        act('atlasBack');
+        assert.strictEqual(view.view.sheet,1);
+        assert.strictEqual(selected(),'atlasSheet:2');
+        await h.back();
+        assert.strictEqual(view.view.sheet,0);
+        assert.strictEqual(selected(),'atlasSheet:1');
+        await h.back();
+        assert.strictEqual(view.page,'trip');
+        assert.strictEqual(selected(),'tripMaps');
+        act('tripMaps');
+        act('atlasSheet:1');
+        act('atlasNav:main');
+        assert.strictEqual(view.view.sheet,0);
+        await h.back();
+        assert.strictEqual(view.page,'trip');
+        act('tripMaps');
+        act('atlasSheet:6');
+        act('atlasNav:trip');
+        act('tripMaps');
+        assert.strictEqual(view.view.sheet,0,'Home resets the previous sheet history');
+        await h.back();
+
+        act('tripCamera');
+        act('atlasCameraOpen');
+        act('atlasPreviewHud');
+        act('cameraCardSave');
+        const save=h.commands.find(msg=>msg.cmd==='display-test-stop');
+        assert(save);
+        state.commandResult={requestId:save.requestId,command:'display-test-stop',phase:'finished'};
+        state.storage={settingsSaved:true,persistent:true};
+        h.setState(state);
+        assert.strictEqual(view.page,'cameraDetail');
+        assert.strictEqual(view.view.cameraOutput,'all');
+        assert.strictEqual(selected(),'atlasPreviewHud');
+        act('atlasPreviewMap');
+        await h.back();
+        assert.strictEqual(selected(),'atlasPreviewMap');
+        await h.back();
+        assert.strictEqual(view.page,'cameraDetail');
+        assert(!view.view.cameraOutput);
+        assert.strictEqual(selected(),'atlasCameraOpen');
+        act('atlasBack');
+        assert.strictEqual(view.page,'trip');
+        assert.strictEqual(selected(),'tripCamera');
+    } finally {view.close();h.close();}
+}
 checkModel();
-checkDispatch().then(()=>console.log('PASS calibration: HUD and cluster sliders, absolute and relative values, live diagram, composition, guards, persistence and native commands')).catch(err=>{console.error(err.stack);process.exitCode=1;});
+(async()=>{
+    await checkDispatch();
+    await checkReturnPaths('hide-first');
+    await checkReturnPaths('show-first');
+    console.log('PASS calibration, sheet and camera return paths, focus and confirmed save');
+})().catch(err=>{console.error(err.stack);process.exitCode=1;});

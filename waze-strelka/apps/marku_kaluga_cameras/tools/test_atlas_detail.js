@@ -9,7 +9,7 @@ const home = require('../src/atlas-home.js');
 const cameraScene = require('../src/atlas-camera-scene.js');
 const phoneMaps = require('../src/atlas-phone-maps.js');
 const { WazeClusterControl } = require('../src/waze_cluster_control.js');
-const fwCommands = ['wocDisable','wocAaDisable'];
+const fwCommands = ['wocAaDisable'];
 
 function stage() {
     const words=[];
@@ -52,14 +52,18 @@ async function main() {
     try {
         await app._setupRhmi();
         const tripState=h.ui.containers[113].name;
-        await h.enter(tripState);
+        h.rhmi.openEntryState=()=>h.enter(tripState);
+        await app._onEntryPointExecute('mayak');
         const exit=home.menuTargets().find(item=>item.command==='atlasExit');
         assert(exit && home.menuTargets().every(item=>item.command===exit.command||!overlaps(item,exit)));
         app._atlasStage.focus.trip=exit.command;
         await app._atlasAction(exit.command);
         assert.strictEqual(h.current(),null,'Exit closes the RHMI entry state');
         assert.strictEqual(app._atlasStage.focus.trip,undefined,'reopening starts on the first section');
-        await h.enter(tripState);
+        h.byName[tripState].emit('visible',{visible:true});
+        assert.strictEqual(app._atlasStage.page,null,'a delayed native visible cannot reopen an exited visit');
+        await app._onEntryPointExecute('mayak');
+        assert.strictEqual(app._atlasStage.page,'trip');
         await h.back();
         assert.strictEqual(h.current(),null,'hardware Back leaves the RHMI entry state');
         const landing=stage(), hero=[];
@@ -158,6 +162,9 @@ async function main() {
         }));
         assert.strictEqual(mapSetup.group,'Подключение');
         assert(mapSetup.buttons.find(b=>b.command==='wocEnable').enabled);
+        const remove=mapSetup.buttons.find(b=>b.command==='wocDisable');
+        assert.strictEqual(remove.label,'Удалить патч CarPlay');
+        assert.strictEqual(remove.enabled,false,'unknown daemon status cannot offer patch removal');
         assert(!mapSetup.buttons.find(b=>b.command==='wocAaEnable').enabled);
         assert(!mapSetup.buttons.some(b=>b.command==='wocRestart'));
         const setupDetail=stage(), setupSummary=stage();
@@ -233,7 +240,9 @@ async function main() {
             }
         }
         h.setState(base);
-        await h.enter(h.ui.containers[116].name);
+        await app._onEntryPointExecute('mayak');
+        app._atlasAction('tripDatabase');
+        assert.strictEqual(app._atlasStage.page,'regions');
         app._atlasAction('atlasSheet:1');
         app._atlasAction('atlasRegion:RU-MOS');
         assert.strictEqual(app._regionView().selected.region,'RU-MOS');

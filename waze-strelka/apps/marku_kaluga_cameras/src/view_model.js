@@ -153,9 +153,11 @@ function model(state) {
 }
 function outputCommand(state, target) {
     if (!state || !state.capabilities || !state.capabilities.outputs || (target !== 'cluster' && target !== 'hud')) return null;
-    const o = state.outputs || {};
-    return { cmd: 'outputs', cluster: target === 'cluster' ? !o.cluster : !!o.cluster,
-        hud: target === 'hud' ? !o.hud : !!o.hud };
+    const outputs = state.outputs;
+    if (!outputs || typeof outputs.cluster !== 'boolean' || typeof outputs.hud !== 'boolean') return null;
+    const command = { cmd: 'outputs', cluster: outputs.cluster, hud: outputs.hud };
+    command[target] = !outputs[target];
+    return command;
 }
 function diagnostics(state) {
     if (!state) return 'Сервис не отвечает';

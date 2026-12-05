@@ -57,7 +57,7 @@ function calibrationModel(context,target) {
     const options=composition.rows(target,state);
     const compositionGuard=diagnostics.action(state,'cardLayout');
     const compositionAvailable=!!(live.capabilities && live.capabilities.cardComposition===true && live.cardComposition && live.cardComposition[target]);
-    return {target,profile,output,canOutput:!!(live.capabilities&&live.capabilities.outputs),layout,save,test,testActive,storageText,
+    return {target,profile,output,canOutput:!!camera.outputCommand(state,target==='hud'?'hud':'cluster'),layout,save,test,testActive,storageText,
         positionHint:written.cameraPositionHint,
         compositionReason:!compositionAvailable?'Обновите сервис для настройки состава уведомления':!compositionGuard.allowed?compositionGuard.reason:'',
         composition:options.map(option=>({command:'atlasComposition:'+option.key,kind:'toggle',key:option.key,
@@ -211,6 +211,14 @@ function model(page, input) {
             if(place)Object.assign(button,{x:place[0],y:443,w:place[1],h:60});
             if(button.command===cameraScene.open)delete button.source;
         });
+        const switches=['hud','map'].map((target,index)=>{
+            const key=target==='hud'?'hud':'cluster', selected=outputs[key];
+            const focusKey='atlasCameraOutput:'+target;
+            return {kind:'toggle',command:focusKey+':'+(selected===false?1:0),focusKey,label:cameraScene.screens[target],
+                x:24+index*782,y:332,w:759,h:94,selected:typeof selected==='boolean'?selected:null,
+                enabled:!!camera.outputCommand(state,key)};
+        });
+        view.buttons.unshift(...switches);
     }
     return view;
 }
@@ -484,10 +492,10 @@ function drawDetail(cv,page,v,focus) {
         words(cv,v.ride.active?v.ride.text.tripCameraEvidence:v.ride.outputs,1563,50,22,630,P.dim,false,'right');
         cameraScene.hero(cv,v.ride,24,71,626,246);
         cameraScene.map(cv,v.ride,671,71,893,246);
-        ['hud','map'].forEach((target,i)=>{
-            cameraScene.preview(cv,v.ride,target,24+i*782,332,759,94);
+        v.buttons.forEach(b=>{
+            if(b.kind==='toggle')tile(cv,b,focus);
+            else cameraScene.button(cv,b,focus);
         });
-        v.buttons.forEach(b=>cameraScene.button(cv,b,focus));
         return;
     }
     if(v.diagnosticCards && v.sheet===0){
@@ -539,7 +547,8 @@ function drawSummary(cv,page,v) {
         const button=v.buttons.find(b=>b.kind==='slider'),target=v.cameraOutput;
         words(cv,'Размер',26,99,24,220,P.dim);
         words(cv,button.value,26,164,45,310,P.focus,true);
-        words(cv,target==='center'?v.ride.text.tripCameraStatus:cameraScene.profileText(v.ride,target),380,148,27,1177,P.text);
+        const summary=target==='all'?v.ride.outputs:target==='center'?v.ride.text.tripCameraStatus:cameraScene.profileText(v.ride,target);
+        words(cv,summary,380,148,27,1177,P.text);
         if(v.feedback)words(cv,v.feedback,26,219,22,1531,P.gold);
         return;
     }
