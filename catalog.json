@@ -146,12 +146,11 @@
     {
       "id": "marku_kaluga_cameras",
       "kind": "app",
-      "version": "0.13.14",
+      "version": "0.13.15",
       "title": "Яндекс Стрелка",
       "description": "Независимое приложение для BMW ID7. Интерфейс «Маяк», карта камер, ограничения скорости, HUD и приборная панель.",
       "build": "unit",
       "requires": {
-        "waze-on-cluster": "0.14.24",
         "marku-kaluga-cameras": "0.13.10",
         "mgu-deploy": "0.7.11",
         "cluster-render": "0.8.24"
@@ -161,10 +160,10 @@
         "ID7"
       ],
       "artifact": {
-        "name": "marku_kaluga_cameras@0.13.14.tgz",
-        "size": 921185,
-        "sha256": "3ee452bfaa992df8a66a288f69463d311840fc2c9a39422130bb926c8edf8888",
-        "url": "https://raw.githubusercontent.com/istt1899/x3/ccd20830b5e27088590c5cf7f1903b41c59b3cd3/marku_kaluga_cameras%400.13.14.tgz"
+        "name": "marku_kaluga_cameras@0.13.15.tgz",
+        "size": 920697,
+        "sha256": "0f58fb174caebc4dfd52c0bd5b4a422b0e7e2ad62fbe0241976a12ae180523a7",
+        "url": "https://github.com/istt1899/x3/releases/download/waze-strelka-0.13.15/Strelka-0.13.15.tar.gz"
       },
       "icon": "https://raw.githubusercontent.com/istt1899/x3/ccd20830b5e27088590c5cf7f1903b41c59b3cd3/marku_kaluga_cameras%400.13.14.png",
       "iconSha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
