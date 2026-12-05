@@ -47,7 +47,7 @@
   },
   "store_catalogs": {
     "istt1899/x3": {
-      "sha256": "40ccb0fce984980a51ec45bf180e34377969a47911dfac18681e4263a95eecd1"
+      "sha256": "3202a8c6c3423f3f9cf5b332cf51f82094193e6b1c350783841ad12aaef1e99a"
     },
     "istt1899/ridetube": {
       "sha256": "0a398ba82736ac674782a2781e75c5fe59b7dc060ea010786e72e90f3b93deb4"
@@ -512,6 +512,38 @@
       "node8_recovers_bmw_hud_priority_after_renderer_restart_with_stale_status": true,
       "upstream_stock_hud_slot_priority": true,
       "upstream_cold_start_recovery_on_host": true,
+      "official_store_reader_node8_with_local_transport": true
+    },
+    "mgu_runtime_tested": false
+  },
+  "strelka_mayak_01314_update": {
+    "date": "2026-12-05",
+    "package_release": "waze-strelka-0.13.14",
+    "previous_catalog_sha256": "4c1cffe78c2eb79c004a5bc8ccd73015415a380117bfe0f871ee9bdd2dece70e",
+    "package_commit": "ccd20830b5e27088590c5cf7f1903b41c59b3cd3",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.14"
+    },
+    "compatible_camera_service": "0.13.10",
+    "artifacts": [
+      {
+        "name": "marku_kaluga_cameras@0.13.14.tgz",
+        "size": 921185,
+        "sha256": "3ee452bfaa992df8a66a288f69463d311840fc2c9a39422130bb926c8edf8888"
+      },
+      {
+        "name": "marku_kaluga_cameras@0.13.14.png",
+        "size": 3268,
+        "sha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
+      }
+    ],
+    "checks": {
+      "upstream_package_validators": true,
+      "lf_crlf_reproducible": true,
+      "approved_mayak_main_screen_rendered": true,
+      "node8_revert_and_deferred_reboot_through_rhmi": true,
+      "node8_foreground_flapping_and_closed_page": true,
+      "node8_frame_and_input_handoff": true,
       "official_store_reader_node8_with_local_transport": true
     },
     "mgu_runtime_tested": false
