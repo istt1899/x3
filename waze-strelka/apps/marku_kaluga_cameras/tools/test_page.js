@@ -475,6 +475,9 @@ async function main() {
     try {
         process.exit = (code) => { throw new Error(`process.exit(${code})`); };
         runSource();
+        const parking=OnlineApp.instance._parking;
+        parking.start=()=>parking._setState(true);
+        parking.stop=()=>parking._setState(null);
         const status = byName.wocStatus;
         await until('page shows the map', () => byName.wocMap.text === `Cluster map: Showing ${RENDER_PAGE} — ${RENDER_FPS}` && status.text === 'Status: Patched');
         assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
@@ -486,6 +489,7 @@ async function main() {
             'bound buttons and checkboxes');
         assert.strictEqual(byName.wocRestart.visible, false, 'restart button hidden while the map shows');
         console.log('ok   a page opened while the map is up shows it');
+        byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: true });
         await until('confirmed camera service opacity', () => byName.wocHudOpacity.enabled === true && byName.wocHudOpacity.cells['0:Value'] === 0);
         byName.wocHudOpacity.turn(1);
         await until('real opacity command', () => cameraCommands.some((m) => m.cmd === 'hud-opacity' && m.percent === 95));
@@ -537,11 +541,11 @@ async function main() {
         assert(byName.cameraCalibrationTitle.text.includes('HUD'));
         assert.strictEqual(OnlineApp.instance._cameraCardTarget,'hud');
         await until('fresh enabled camera outputs received',()=>OnlineApp.instance._cameras.state&&OnlineApp.instance._cameras.state.outputs.hud===true);
-        byName.cameraTestStart.emit('action');
-        await until('native camera test command sent',()=>cameraCommands.some(m=>m.cmd==='display-test'&&m.target==='hud'));
+        assert.strictEqual(byName.cameraTestStart.visible,false);
+        assert(!cameraCommands.some(m=>m.cmd==='display-test'),'entering placement sends no manual diagnostic command');
         byName.ST_OnlineApps_CameraCalibration.emit('visible',{visible:false});
         byName.ST_OnlineApps_WazeStrelkaCameras.emit('visible',{visible:true});
-        console.log('ok   explicit HUD entry reaches calibration and test sends selected target over real JSONL socket');
+        console.log('ok   explicit HUD entry reaches calibration without a diagnostic test');
         byName.cameraDiagnostics.emit('action');
         await until('dedicated diagnostics opens', () => rhmi.opened.includes('ST_OnlineApps_WazeStrelkaDiagnostics'));
         byName.ST_OnlineApps_WazeStrelkaCameras.emit('visible',{visible:false});
@@ -888,8 +892,9 @@ async function main() {
          * in place. */
         assert.deepStrictEqual([...shownOrHidden].filter(name=>name.startsWith('woc')).sort(), ['wocRestart', 'wocRestartStatus', 'wocWifi', 'wocWifiHint'],
             'only CarPlay Wi-Fi, its line and the restart\'s rows are shown and hidden');
-        assert([...shownOrHidden].filter(name=>name.startsWith('camera')).every(name=>/^cameraCardResultLine\d+$/.test(name)),
-            'camera visibility changes are limited to overflow reading rows; no old menu controls are hidden');
+        assert([...shownOrHidden].filter(name=>name.startsWith('camera')).every(name=>
+            /^cameraCardResultLine\d+$/.test(name)||name==='cameraTestStart'),
+            'only retired placement steps and overflow reading rows change visibility');
         nativeRows('1').map(([id]) => components[id]).filter((d) => !/^(wocRestart|wocWifi)/.test(d.name) && d.type !== 'title')
             .forEach((d) => assert.strictEqual(byName[d.name].visible, true, `${d.name} stays on the page`));
         ['wocEnable', 'wocDisable', 'wocAaEnable', 'wocAaDisable', 'wocAaZoomOut', 'wocAaZoomIn', 'wocAaCard', 'wocGuide', 'wocShowOn', 'wocHudSize',

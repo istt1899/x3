@@ -213,6 +213,7 @@ async function main() {
                 if(sheet+1<initial.sheets)panel=detail.reducePanel(panel,'atlasSheet:'+(sheet+1),view);
             }
             for(const cmp of Object.values(h.ui.containers[baseId].components)){
+                if(['wocLogs','wocCameras','cameraTestStart'].includes(cmp.name))continue;
                 if(['button','slider','checkBox','dropDownMenu'].includes(cmp.type)&&!fwCommands.includes(cmp.name))
                     assert(nativeBackings.has(cmp.name),'Unreachable native control '+page+'/'+cmp.name);
             }

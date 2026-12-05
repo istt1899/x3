@@ -44,9 +44,9 @@ function checkModel() {
     ];
     for (const target of ['hud','map']) {
         const v=profile(target);
-        assert(v.title.includes(target==='hud'?'HUD':'приборах'));
+        assert(v.title.includes(target==='hud'?'HUD':'Приборы'));
         assert.deepStrictEqual(v.buttons.filter(b=>b.kind==='slider').map(b=>b.source),expected.map(item=>item[0]));
-        assert(key(v,'cameraTestStart').enabled);assert(key(v,'cameraCardSave').enabled);
+        assert(key(v,'atlasCalibrationTarget').enabled);assert(key(v,'cameraCardSave').enabled);
         const before=frame(v).cv.d;
         for (const [name,max,minText,maxText] of expected) {
             const b=key(v,'atlasEdit:'+name), left='atlasValue:'+name+':';
@@ -91,14 +91,15 @@ function checkModel() {
     const offline=detail.model('calibration',{state:null,written:{cameraCardStatus:'Старое подтверждение',cameraCardStorage:'Старый профиль'}});
     assert(!frame(offline).text.includes('Стар'));
     state.outputs.hud=false;
-    assert(!key(profile(),'cameraTestStart').enabled);
-    assert(frame(profile()).text.includes('Проекция HUD выключена'));
-    assert(key(profile('map'),'cameraTestStart').enabled);
+    assert(!key(profile(),'cameraTestStart'));
+    assert(key(profile(),'atlasCalibrationTarget').enabled);
+    assert(frame(profile()).text.includes('Образец на центральном экране.'));
+    assert(key(profile('map'),'atlasCalibrationTarget').enabled);
     for(const code of ['STATIONARY_UNKNOWN','MOTION_CONFLICT','MOVING']){
         const reason='Ограничение '+code;
         state.actions.displayTest=state.actions.cardLayout={allowed:false,code,reason};
         const blocked=profile();
-        assert(!key(blocked,'cameraTestStart').enabled);
+        assert(key(blocked,'atlasCalibrationTarget').enabled);
         assert(!key(blocked,'atlasEdit:cameraCardX').enabled);
         assert(frame(blocked).text.includes(reason));assert(frame(blocked,null,true).text.includes(reason));
         assert.strictEqual(detail.sliderNudge(key(blocked,'atlasEdit:cameraCardX'),1),null);
@@ -106,8 +107,8 @@ function checkModel() {
         assert(profile('map',{sheet:2}).buttons.filter(b=>b.kind==='toggle').every(b=>!b.enabled));
     }
     state.displayTest={active:true,target:'hud'};
-    assert.strictEqual(key(profile(),'cameraTestStart').label,'Скрыть тест');
-    assert(key(profile(),'cameraTestStart').enabled,'Active test can stop while driving');
+    assert(!key(profile(),'cameraTestStart'));
+    assert(key(profile(),'atlasCalibrationTarget').enabled);
     delete state.cardLayout.hud;assert.strictEqual(key(profile(),'atlasEdit:cameraCardX').value,'—');
     delete state.capabilities.cardComposition;
     assert(profile('hud',{sheet:2}).buttons.filter(b=>b.kind==='toggle').every(b=>b.selected===null&&!b.enabled));
@@ -141,8 +142,8 @@ async function checkDispatch() {
         app._atlasAction('atlasValue:cameraWarningDistance:1');
         assert.strictEqual(h.commands.length,prior);
         app._atlasAction('cameraCardSave');
-        assert.strictEqual(h.commands[h.commands.length-1].cmd,'display-test-stop');
-        assert.strictEqual(h.commands[h.commands.length-1].target,'map');
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.strictEqual(h.commands.length,prior,'Done does not start a system command');
     } finally {h.close();}
 }
 async function checkReturnPaths(order) {
@@ -154,10 +155,10 @@ async function checkReturnPaths(order) {
         h.setState(state);
         await h.enter(h.ui.containers[113].name,order);
         act('tripMaps');
-        act('atlasSheet:6');
+        act('atlasSheet:5');
         await h.back();
         assert.strictEqual(view.view.sheet,0);
-        assert.strictEqual(selected(),'atlasSheet:6');
+        assert.strictEqual(selected(),'atlasSheet:5');
         act('atlasSheet:1');
         act('atlasSheet:2');
         act('atlasBack');
@@ -176,7 +177,7 @@ async function checkReturnPaths(order) {
         await h.back();
         assert.strictEqual(view.page,'trip');
         act('tripMaps');
-        act('atlasSheet:6');
+        act('atlasSheet:5');
         act('atlasNav:trip');
         act('tripMaps');
         assert.strictEqual(view.view.sheet,0,'Home resets the previous sheet history');
@@ -186,11 +187,7 @@ async function checkReturnPaths(order) {
         act('atlasCameraOpen');
         act('atlasPreviewHud');
         act('cameraCardSave');
-        const save=h.commands.find(msg=>msg.cmd==='display-test-stop');
-        assert(save);
-        state.commandResult={requestId:save.requestId,command:'display-test-stop',phase:'finished'};
-        state.storage={settingsSaved:true,persistent:true};
-        h.setState(state);
+        assert(!h.commands.some(msg=>msg.cmd==='display-test-stop'));
         assert.strictEqual(view.page,'cameraDetail');
         assert.strictEqual(view.view.cameraOutput,'all');
         assert.strictEqual(selected(),'atlasPreviewHud');

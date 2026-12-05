@@ -242,6 +242,9 @@ async function main(){
         await h.enter(h.ui.containers[113].name);
         const cameraKey=Object.keys(app._atlasKeys).find(name=>name.startsWith('atlasKey13_')&&app._atlasKeys[name]&&app._atlasKeys[name].command==='atlasCameraOpen');
         assert(cameraKey&&h.byName[cameraKey].visible&&h.byName[cameraKey].enabled);
+        const sample=state.alert;
+        state.alert=null;
+        h.setState(state);
         await action('atlasCameraOpen');
         assert.strictEqual(stage.view.cameraOutput,'all');
         assert.strictEqual(stage.view.buttons[0].enabled,false);
@@ -252,10 +255,9 @@ async function main(){
         stageView.scene(summary,'cameraDetail',stage.view,null,false);
         assert(summaryLines.includes(stage.view.ride.outputs),'native editor summary covers all outputs');
         assert.strictEqual(stage.view.sample.nextCamera,null);
-        await action('atlasPreviewStart');
         const start=h.commands.find(c=>c.cmd==='layout-preview-start');
         assert(start&&start.session);
-        state.layoutPreview={session:start.session,revision:0,scalePct:null,alert:state.alert,
+        state.layoutPreview={session:start.session,revision:0,scalePct:null,alert:sample,
             cards:{hud:'abc',map:'def'},profiles:state.cardLayout};
         h.setState(state);
         assert.deepStrictEqual(stage.view.previewCards,state.layoutPreview.cards);
@@ -294,9 +296,8 @@ async function main(){
             assert.strictEqual(stage.focus.cameraDetail,focusKey);
         }
         await action('atlasCameraOpen');
-        state.atlasSamples={alert:state.alert,cards:{hud:'abc',map:'def'}};
+        state.atlasSamples={alert:sample,cards:{hud:'abc',map:'def'}};
         h.setState(state);
-        await action('atlasPreviewStart');
         const a=h.commands.filter(c=>c.cmd==='layout-preview-start').pop();
         state.layoutPreview={session:a.session,revision:0,scalePct:null};
         state.layoutPreviewResult={session:a.session,requestId:a.requestId,phase:'active'};
@@ -305,10 +306,10 @@ async function main(){
         assert.strictEqual(stage.page,'cameraDetail');
         assert(!stage.view.cameraOutput);
         assert(h.commands.some(c=>c.cmd==='layout-preview-cancel'&&c.session===a.session));
-        await action('atlasCameraOpen');
         const before=h.commands.filter(c=>c.cmd==='layout-preview-start').length;
-        await action('atlasPreviewStart');
-        await action('atlasPreviewStart');
+        await action('atlasCameraOpen');
+        h.setState(state);
+        h.setState(state);
         const starts=h.commands.filter(c=>c.cmd==='layout-preview-start'), b=starts[starts.length-1];
         assert.strictEqual(starts.length,before+1);
         assert.notStrictEqual(a.session,b.session);

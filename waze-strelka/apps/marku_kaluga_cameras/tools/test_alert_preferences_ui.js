@@ -56,7 +56,12 @@ function rows(report,live,page){let block=0,result=[];do{const p=diagnostics.rep
 let count=0;
 function check(label,fn){fn();console.log('ok '+(++count)+' - '+label);}
 (async()=>{
-    await app._setupRhmi();apply(state());await tick();
+    await app._setupRhmi();
+    app._parking._setState(true);
+    app._visible=true;
+    app._shownPage='alerts';
+    app._pages.alerts=true;
+    apply(state());await tick();
     check('native range and all eleven default checks are explicit',()=>{
         assert.strictEqual(view.ALERT_TYPES.length,11);const c=byName.cameraWarningDistance;
         assert.strictEqual(c.desc.rows[0].MinValue.value,0);assert.strictEqual(c.desc.rows[0].MaxValue.value,19);

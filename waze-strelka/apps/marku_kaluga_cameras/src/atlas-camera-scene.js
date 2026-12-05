@@ -242,7 +242,8 @@ function editor(v,context){
     const samples=state.atlasSamples||{};
     const idle=Number.isInteger(state.centerCameraScalePct)?state.centerCameraScalePct:v.ride.centralScale;
     const pct=local.scale||live&&live.scalePct||Math.max(75,idle);
-    const step=(pct-75)/5, max=10, enabled=!!live&&editGuard.allowed&&guard.allowed&&!local.saving;
+    const step=(pct-75)/5, max=10, parking=context.parkingReason||'',
+        enabled=!parking&&!!live&&editGuard.allowed&&guard.allowed&&!local.saving;
     v.cameraOutput='all';v.title='Настроить уведомление';v.edit=null;v.sheet=0;v.sheets=1;
     const example=live&&live.alert||samples.alert||{controls:['speed','redlight'],distanceM:180,distance:180,
         roadConfirmed:true,limitKmh:60,speedKmh:48,captureDirectionVerified:true,captureDirection:'front'};
@@ -254,19 +255,17 @@ function editor(v,context){
     v.previewDetails=state.rendererDetails||{};
     v.previewOutputs=state.layoutPreviewResult&&state.layoutPreviewResult.session===local.id?state.layoutPreviewResult.outputs:null;
     if(context.atlasPanel.cameraAdjust&&enabled)v.edit={name:'cameraCardScale',label:'Размер уведомления',value:pct+' %',step,max};
-    v.feedback=local.message||(!connected?'Сервис предпросмотра недоступен.':!guard.allowed?guard.reason:
-        local.starting?'Запускаю тест…':local.saving?'Сохраняю размер…':live&&local.revision>live.revision?'Обновляю тест…':'');
+    v.parkingReason=parking;
+    v.feedback=parking||local.message||(!connected?'Сервис предпросмотра недоступен.':!guard.allowed?guard.reason:
+        local.starting?'Подключаю предпросмотр…':local.saving?'Сохраняю размер…':'');
     const btn=(command,label,x,y,w,extra)=>Object.assign({command,label,enabled:true,x,y,w,h:52},extra);
     v.buttons=[
         btn('atlasCameraSlider','Размер уведомления на трёх экранах',24,335,1540,{kind:'slider',source:'cameraCardScale',step,max,enabled,value:pct+' %',
             track:{x:575,y:359,w:794,h:8,wide:true}}),
-        btn(live?'atlasPreviewSave':'atlasPreviewStart',live?'Сохранить':'Показать тест',24,438,300,
-            {enabled:live?enabled&&local.revision>0:connected&&guard.allowed&&!local.starting}),
-        btn('atlasValue:cameraCardScale:'+(step-1),'-',337,438,105,{enabled:enabled&&step>0}),
-        btn('atlasValue:cameraCardScale:'+(step+1),'+',454,438,105,{enabled:enabled&&step<max}),
-        btn('atlasPreviewHud','Настройки HUD',574,438,335),
-        btn('atlasPreviewMap','Настройки приборов',924,438,370),
-        btn('atlasCameraClose','Назад',1309,438,255)
+        btn('atlasPreviewHud','Положение на HUD',24,438,375),
+        btn('atlasPreviewMap','Положение на приборах',413,438,435),
+        btn('atlasPreviewSave','Сохранить размер',862,438,390,{enabled:enabled&&local.revision>0}),
+        btn('atlasCameraClose','Назад',1266,438,298)
     ];
     return v;
 }

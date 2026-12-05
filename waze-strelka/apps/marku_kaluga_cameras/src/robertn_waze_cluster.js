@@ -74,6 +74,7 @@ const { BmwNavigationBridge } = require('./bmw_navigation_bridge.js');
 const { BmwSpeedBridge } = require('./bmw_speed_bridge.js');
 const { BmwHoldBridge } = require('./bmw_hold_bridge.js');
 const { BmwGongPlayer } = require('./bmw_gong_player.js');
+const { BmwParkingBridge } = require('./bmw_parking_bridge.js');
 const { CameraMoveRepeater } = require('./camera_move_repeater.js');
 
 const logger = logging.getSDKLogger();
@@ -105,6 +106,10 @@ const HUD_OPACITY_NAME = 'wocHudOpacity';
 const HUD_POS_NAME = 'wocHudPos';
 const HUD_MOVE_NAMES = { left: 'wocHudLeft', right: 'wocHudRight', up: 'wocHudUp', down: 'wocHudDown' };
 const HUD_CENTRE_NAME = 'wocHudCentre';
+const PARKED_COMMANDS = new Set(['layout-preview-start','layout-preview-save','card-layout',
+    'card-layout-reset','card-composition','card-move','alert-preferences','overspeed-preferences']);
+const PARKED_MAP_CONTROLS = [HUD_SIZE_NAME, HUD_OPACITY_NAME, HUD_CENTRE_NAME, AA_ZOOM_OUT_NAME, AA_ZOOM_IN_NAME]
+    .concat(Object.values(HUD_MOVE_NAMES));
 const CAPTURE_NAME = 'wocCapture';
 const CAPTURE_STATUS = 'wocCaptureStatus';
 const LOGS_NAME = 'wocLogs';
@@ -251,8 +256,10 @@ class WazeClusterApp extends OnlineApp {
         this._logs.on('change', () => this._renderLogs());
         this._cameraState = null;
         this._cameraInfoMode = null;
+        this._parking = new BmwParkingBridge();
+        this._parking.on('change', () => this._parkingChanged());
         this._cameras = new CameraControl();
-        this._cameras.on('change', () => { this._refreshCameraFeedback(); this._refreshAtlasPreview(); this._renderCameras(); this._renderHudOpacity(); this._handleAudioRequest(); });
+        this._cameras.on('change', () => { this._refreshCameraFeedback(); this._refreshAtlasPreview(); this._syncPlacementPreview(); this._renderCameras(); this._renderHudOpacity(); this._handleAudioRequest(); });
         this._gpsBridge = new BmwGpsBridge({ builders: someipBuilders });
         this._gongPlayer = new BmwGongPlayer({ builders: someipBuilders });
         this._lastAudioSeq = null;
@@ -376,8 +383,8 @@ class WazeClusterApp extends OnlineApp {
         this._bind(DISABLE_NAME, () => this._control.disableMap());
         this._bind(AA_ENABLE_NAME, () => this._control.enableAa());
         this._bind(AA_DISABLE_NAME, () => this._control.disableAa());
-        this._bind(AA_ZOOM_OUT_NAME, () => this._control.zoom(-ZOOM_STEP));
-        this._bind(AA_ZOOM_IN_NAME, () => this._control.zoom(ZOOM_STEP));
+        this._bind(AA_ZOOM_OUT_NAME, () => this._parkedPage('main') && this._control.zoom(-ZOOM_STEP));
+        this._bind(AA_ZOOM_IN_NAME, () => this._parkedPage('main') && this._control.zoom(ZOOM_STEP));
         this._bind(AA_CARD_NAME, () => {
             /* as for the turn box: patchd's answer decides the tick */
             delete this._written[`selected:${AA_CARD_NAME}`];
@@ -410,22 +417,24 @@ class WazeClusterApp extends OnlineApp {
             if (step !== this._written[`cell:${HUD_SIZE_NAME}:0:Value`]) {
                 logger.info(`SLIDER ${HUD_SIZE_NAME} ${step}`);
                 delete this._written[`cell:${HUD_SIZE_NAME}:0:Value`];
-                this._control.setHudSizeStep(step);
+                if(this._parkedPage('main'))this._control.setHudSizeStep(step);
                 setImmediate(() => this._render());
             }
         });
         this._components[HUD_OPACITY_NAME].on('changed', (step) => {
             if(step===this._written['cell:'+HUD_OPACITY_NAME+':0:Value'])return;
             const state = this._cameras.state;
-            if (state && state.capabilities && state.capabilities.hudOpacity && Number.isInteger(step) && step >= 0 && step <= 18 &&
+            if (this._parkedPage('main') && state && state.capabilities && state.capabilities.hudOpacity && Number.isInteger(step) && step >= 0 && step <= 18 &&
                 100 - step * 5 !== state.hudOpacityPct) {
                 this._cameras.send({ cmd: 'hud-opacity', percent: 100 - step * 5 });
             }
             delete this._written[`cell:${HUD_OPACITY_NAME}:0:Value`];
             setImmediate(() => this._renderHudOpacity());
         });
-        Object.keys(HUD_MOVE_NAMES).forEach((dir) => this._bind(HUD_MOVE_NAMES[dir], () => this._control.moveHud(dir)));
-        this._bind(HUD_CENTRE_NAME, () => this._control.centreHud());
+        Object.keys(HUD_MOVE_NAMES).forEach(dir => this._bind(HUD_MOVE_NAMES[dir], () => {
+            if(this._parkedPage('main'))this._control.moveHud(dir);
+        }));
+        this._bind(HUD_CENTRE_NAME, () => {if(this._parkedPage('main'))this._control.centreHud();});
         this._bind(CAPTURE_NAME, () => this._control.capture());
         this._bind(LOGS_NAME, () => this._openCameraPage('logs'));
         this._bind(LOGS_SAVE, () => this._logs.save());
@@ -506,12 +515,10 @@ class WazeClusterApp extends OnlineApp {
             this._cameraCommand(cameraView.outputCommand(this._cameras.state,this._cameraCardTarget==='hud'?'hud':'cluster'));
         });
         this._components.cameraCardOutput.on('action',()=>{delete this._written['selected:cameraCardOutput'];this._renderCameraCard();});
-        this._bind('cameraTestStart',()=>this._toggleCameraTest());
         this._bind('cameraPositionTest',()=>this._toggleCameraTest());
-        this._bind('cameraCardPosition',()=>this._openCameraPage('position'));
+        this._bind('cameraCardPosition',()=>this._switchCalibrationTarget());
         this._bind('cameraCardSave',()=>{
-            if(this._cameraAction('displayTestStop','display-test-stop',{target:this._cameraCardTarget})&&this._cameraPending)
-                this._cameraPending.returnOnSaved=true;
+            if(this._shownPage==='calibration')this._returnAtlas('calibration');
         });
         this._bind('cameraCardReset',()=>this._cameraAction('cardLayout','card-layout-reset',{target:this._cameraCardTarget}));
         Object.keys(CARD_MOVE_NAMES).forEach(direction=>{
@@ -780,6 +787,16 @@ class WazeClusterApp extends OnlineApp {
         return this._openCameraPage('calibration',caller);
     }
 
+    _switchCalibrationTarget() {
+        if(this._shownPage!=='calibration')return;
+        this._flushAtlasInput();
+        this._cancelCameraHold('TARGET_CHANGED');
+        this._cameraCardTarget=this._cameraCardTarget==='hud'?'map':'hud';
+        this._cameraCardSelectionReason=null;
+        this._renderCameraCard();
+        this._renderAtlas();
+    }
+
     _toggleCameraTest() {
         const test=(this._cameras.state||{}).displayTest||{};
         return test.active&&test.target===this._cameraCardTarget?
@@ -873,7 +890,11 @@ class WazeClusterApp extends OnlineApp {
         if(page==='position'&&!visible||visible&&page!=='position')this._cancelCameraHold('PAGE_CHANGED');
         if(page==='calibration'&&!visible&&this._cameraPending)this._cameraPending.returnOnSaved=false;
         this._syncCameraHold();
-        if (visible) {if(page!=='cameraDetail')this._stopAtlasPreview(true);this._shownPage = page;this._syncCameraHold();}
+        if (visible) {
+            if(this._shownPage!==page)this._stopAtlasPreview(true);
+            this._shownPage = page;
+            this._syncCameraHold();
+        }
         if (page === 'main' && visible) this._profiles.refresh();
         if (page === 'logs') {
             if (visible) {
@@ -890,6 +911,7 @@ class WazeClusterApp extends OnlineApp {
         if (visible) {
             this._sawForeground = true;
             this._setVisible(true);
+            this._syncPlacementPreview();
             if (page === 'trip' || page === 'cameraDetail') this._renderTrip();
             if (page === 'regions') this._renderRegions();
             if (page !== 'trip') this._renderAtlas();
@@ -948,6 +970,7 @@ class WazeClusterApp extends OnlineApp {
         }
         if (visible) {
             if (changed) this._atlasStage.beginVisit();
+            this._parking.start();
             this._control.open();
             this._cameras.open();
             if(Object.prototype.hasOwnProperty.call(this._pages,this._shownPage))this._pages[this._shownPage]=true;
@@ -958,8 +981,10 @@ class WazeClusterApp extends OnlineApp {
                 this._logs.open();
             }
             this._syncCameraHold();
+            this._syncPlacementPreview();
             this._renderAtlas();
         } else {
+            this._parking.stop();
             this._control.close();
             this._profiles.foregroundReleased();
             this._cameras.close();
@@ -1062,7 +1087,7 @@ class WazeClusterApp extends OnlineApp {
         this._write(CAPTURE_STATUS, c.captureText());
         [[ENABLE_NAME, c.canEnable()], [DISABLE_NAME, c.canDisable()],
             [AA_ENABLE_NAME, c.canEnableAa()], [AA_DISABLE_NAME, c.canDisableAa()],
-            [AA_ZOOM_OUT_NAME, c.canZoom(-ZOOM_STEP)], [AA_ZOOM_IN_NAME, c.canZoom(ZOOM_STEP)],
+            [AA_ZOOM_OUT_NAME, !this._parking.reason()&&c.canZoom(-ZOOM_STEP)], [AA_ZOOM_IN_NAME, !this._parking.reason()&&c.canZoom(ZOOM_STEP)],
             [AA_CARD_NAME, c.canToggleCard()], [CAPTURE_NAME, c.canCapture()], [RESTART_NAME, c.canRestart()]]
             .forEach(([name, enabled]) => this._setEnabled(name, enabled));
         const restartText = c.restartText();
@@ -1099,10 +1124,10 @@ class WazeClusterApp extends OnlineApp {
         if (c.hudSizeStep() !== null) {
             this._writeCell(HUD_SIZE_NAME, 'Value', c.hudSizeStep(), 'SInt', 0);
         }
-        this._setEnabled(HUD_SIZE_NAME, adjust);
-        this._write(HUD_POS_NAME, c.hudPositionText());
-        Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, adjust));
-        this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud());
+        this._setEnabled(HUD_SIZE_NAME, adjust&&!this._parking.reason());
+        this._write(HUD_POS_NAME, this._parking.reason()||c.hudPositionText());
+        Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, adjust&&!this._parking.reason()));
+        this._setEnabled(HUD_CENTRE_NAME, !this._parking.reason()&&c.canCentreHud());
         this._renderHudOpacity();
         if (this._shownPage === 'main') this._renderAtlas();
     }
@@ -1112,13 +1137,15 @@ class WazeClusterApp extends OnlineApp {
         const state = this._cameras.state;
         const supported = !!(state && state.capabilities && state.capabilities.hudOpacity &&
             Number.isFinite(state.hudOpacityPct) && state.hudOpacityPct >= 10 && state.hudOpacityPct <= 100);
-        this._setEnabled(HUD_OPACITY_NAME, supported);
+        this._setEnabled(HUD_OPACITY_NAME, supported&&!this._parking.reason());
         this._writeCell(HUD_OPACITY_NAME, 'TextDescription', supported ?
             'Прозрачность HUD: ' + (100 - state.hudOpacityPct) + ' %' : 'Прозрачность HUD: сервис недоступен', 'Text', 0);
         this._writeCell(HUD_OPACITY_NAME, 'Value', supported ? Math.round((100 - state.hudOpacityPct) / 5) : 0, 'SInt', 0);
     }
 
     _cameraCommand(message) {
+        if(message&&PARKED_COMMANDS.has(message.cmd)&&!this._parkedPage(this._shownPage))return null;
+        if(message&&/^card-/.test(message.cmd)&&!['calibration','position'].includes(this._shownPage))return null;
         if(message&&message.cmd==='outputs'&&this._cameraOutputPending)return null;
         if(message&&message.cmd==='card-move'&&this._cameraPending)return;
         if(message&&message.cmd!=='card-move'){
@@ -1246,6 +1273,7 @@ class WazeClusterApp extends OnlineApp {
     _cameraMoveGuard() {
         const state=this._cameras.state||{}, guard=cameraDiagnostics.action(this._cameras.state,'cardMove'), test=state.displayTest||{},
             renderer=state.rendererDetails||{}, layout=(renderer[this._cameraCardTarget]||{}).layout||{};
+        if(!this._parkedPage(this._shownPage))return {allowed:false,reason:this._parking.reason()};
         if(!guard.allowed)return guard;
         if(!test.active||test.target!==this._cameraCardTarget)return {allowed:false,reason:'Для перемещения покажите тест на выбранном выходе'};
         if(renderer.connection!=='ready')return {allowed:false,reason:'Перемещение: ожидание соединения renderer'};
@@ -1265,27 +1293,24 @@ class WazeClusterApp extends OnlineApp {
             cardFeedback=feedback&&feedback.target===target&&(/^(card-|display-test|calibration-test)/.test(feedback.command||''));
         this._write('cameraCalibrationTitle','Яндекс Стрелка · Настройка '+name);
         this._write('cameraPositionTitle','Яндекс Стрелка · Положение '+name);
-        this._write('cameraHeadCalibration',name+' • настройка на стоянке');
+        this._write('cameraHeadCalibration',this._parking.reason()||'Уведомление · '+name);
         const outputKey=target==='hud'?'hud':'cluster', output=(state.outputs||{})[outputKey];
         this._write('cameraCardOutput','Вывод предупреждений на '+name+(typeof output==='boolean'?'':' • состояние неизвестно'));
         if(typeof output==='boolean')this._setSelected('cameraCardOutput',output);
         this._setEnabled('cameraCardOutput',!!cameraView.outputCommand(state,outputKey));
         const ownTest=test.active&&test.target===target;
-        this._write('cameraTestStart',ownTest?'Скрыть тест '+name:'Показать тест '+name+' • до остановки');
         this._write('cameraPositionTest',ownTest?'Скрыть тест '+name:'Показать тест '+name);
-        this._write('cameraCardSave','Готово • сохранить и скрыть тест');
+        this._write('cameraCardSave','Готово');
         this._write('cameraCardBaselinePosition','Базовый '+name+': X 50 % • Y '+(target==='hud'?'82':'88')+' %');
         this._write('cameraCardBaselineAppearance','Размер 100 % • яркость 100 % • прозрачность 0 %');
         this._write('cameraCardReset','Базовый профиль '+name+' • не проверен на X6M');
-        this._write('cameraCardStatus',this._cameraCardSelectionReason||
+        this._write('cameraCardStatus',this._parking.reason()||this._cameraCardSelectionReason||
             (cardFeedback&&(feedback.pending||feedback.awaiting||CAMERA_TERMINAL_PHASES.includes(feedback.phase))?
                 cameraDiagnostics.commandPage(null,feedback.message,0).command:null)||
             (test.active?'Тест: '+(test.target==='hud'?'HUD':'Приборы')+' • '+(test.pinned?'закреплён до остановки':'показан'):
-                'Тест скрыт • профиль '+name));
-        this._write('cameraCardPosition',profile?'Положение: X '+(profile.x/10).toFixed(1)+' % • Y '+(profile.y/10).toFixed(1)+' %':
-            'Настройки предупреждения: сервис не сообщил профиль');
-        this._write('cameraCardHint',move.allowed?(this._holdBridge.status().state==='ready'?'Контроллер: удерживайте стрелку • сенсор: ползунки X/Y':'Быстро: ползунки X/Y • стрелки: один шаг'):
-            move.reason||'Покажите тест на выбранном выходе для перемещения');
+                'Профиль '+name));
+        this._write('cameraCardPosition',target==='hud'?'Перейти к приборам':'Перейти к HUD');
+        this._write('cameraCardHint','Положение карточки меняется ползунками X и Y');
         this._write('cameraPositionStatus',profile?name+' • X '+(profile.x/10).toFixed(1)+' % • Y '+(profile.y/10).toFixed(1)+' %':name+' • профиль недоступен');
         this._write('cameraPositionHint',move.allowed?'Сенсор: X/Y • iDrive: короткое нажатие; удержание при подтверждённом вводе':move.reason);
         this._write('cameraCardStorage',!profile?'Обновите сервис для настройки предупреждения':
@@ -1299,12 +1324,13 @@ class WazeClusterApp extends OnlineApp {
                 display=config.inverse?100-value:value;
             this._writeCell(component,'TextDescription',config.label+': '+(supported?(config.divisor?(display/config.divisor).toFixed(1):display)+' %':'нет данных'),'Text',0);
             this._writeCell(component,'Value',supported?Math.round((display-config.min)/5):0,'SInt',0);
-            this._setEnabled(component,!!profile&&guard.allowed);
+            this._setEnabled(component,!this._parking.reason()&&!!profile&&guard.allowed);
         });
         const held=this._holdBridge.status(),waitingForRenderer=move.reason==='Дождитесь подтверждения текущих настроек изображения';
         Object.keys(CARD_MOVE_NAMES).forEach(direction=>this._setEnabled(CARD_MOVE_NAMES[direction],move.allowed||
             held.held&&held.direction===direction&&held.target===target&&guard.allowed&&test.active&&test.target===target&&waitingForRenderer));
-        ['cameraTestStart','cameraPositionTest','cameraCardPosition','cameraCardSave','cameraCardReset'].forEach(component=>this._setEnabled(component,true));
+        this._setVisibleComp('cameraTestStart',false);
+        this._setEnabled('cameraCardReset',!this._parking.reason()&&guard.allowed);
     }
 
     _refreshCameraFeedback() {
@@ -1391,46 +1417,48 @@ class WazeClusterApp extends OnlineApp {
 
     _renderAlertPreferences() {
         if(!this._cameraState||this._shutdownPromise)return;
+        const parking=this._parking.reason();
         const state=this._cameras.state, prefs=cameraView.alertPreferences(state), feedback=this._cameraFeedback;
         this._write('cameraPreferencesHead','Предупреждения о камерах');
         this._writeCell('cameraWarningDistance','TextDescription',prefs.available?
             'Предупреждать за: '+prefs.warningDistanceM+' м':'Дистанция: нет подтверждённых данных','Text',0);
         this._writeCell('cameraWarningDistance','Value',prefs.available?(prefs.warningDistanceM-50)/50:19,'SInt',0);
-        this._setEnabled('cameraWarningDistance',prefs.available);
+        this._setEnabled('cameraWarningDistance',!parking&&prefs.available);
         const summary=!prefs.available?prefs.reason:prefs.enabledCount===0?'Все типы выключены — предупреждений не будет':
             'Типы включены: '+prefs.enabledCount+'/'+cameraView.ALERT_TYPES.length+' • дистанция '+prefs.warningDistanceM+' м';
         const temporary=state&&state.storage&&state.storage.persistent===false?' • настройки временные':'';
         this._write('cameraPreferencesStatus',summary+temporary);
-        this._write('cameraPreferencesHint',prefs.available?feedback&&feedback.command==='alert-preferences'?
-            feedback.message:'У комплекса достаточно любого включённого типа':'Нужен обновлённый сервис и подтверждённые настройки');
-        this._write('cameraDistanceRecommended','Рекомендуется: дистанция 1000 м');this._setEnabled('cameraDistanceRecommended',prefs.available);
-        this._write('cameraTypesAll','Включить все 11 типов • рекомендуется');this._setEnabled('cameraTypesAll',prefs.available);
+        this._write('cameraPreferencesHint',parking||(prefs.available?feedback&&feedback.command==='alert-preferences'?
+            feedback.message:'У комплекса достаточно любого включённого типа':'Нужен обновлённый сервис и подтверждённые настройки'));
+        this._write('cameraDistanceRecommended','Рекомендуется: дистанция 1000 м');this._setEnabled('cameraDistanceRecommended',!parking&&prefs.available);
+        this._write('cameraTypesAll','Включить все 11 типов • рекомендуется');this._setEnabled('cameraTypesAll',!parking&&prefs.available);
         this._write('cameraTypesStatus',summary+temporary);
-        this._write('cameraTypesHint',!prefs.available?prefs.reason:'У комплекса достаточно любого включённого типа');
+        this._write('cameraTypesHint',parking||(!prefs.available?prefs.reason:'У комплекса достаточно любого включённого типа'));
         cameraView.ALERT_TYPES.forEach(type=>{
             const name='cameraType_'+type.key;
             this._write(name,type.label+(prefs.available?'':' • нет данных'));
-            this._setEnabled(name,prefs.available);
+            this._setEnabled(name,!parking&&prefs.available);
             this._setSelected(name,prefs.available?prefs.cameraTypes[type.key]:false);
         });
     }
 
     _renderOverspeedPreferences() {
         if(!this._cameraState||this._shutdownPromise)return;
+        const parking=this._parking.reason();
         const state=this._cameras.state,prefs=cameraView.overspeedPreferences(state),feedback=this._cameraFeedback;
         const temporary=state&&state.storage&&state.storage.persistent===false?' • настройки временные':'';
         this._write('cameraOverspeedHead','Превышение скорости');
         this._write('cameraOverspeedRecommended','Рекомендуется: мигание +0, звук выкл (+20)');
-        this._setEnabled('cameraOverspeedRecommended',prefs.available);
+        this._setEnabled('cameraOverspeedRecommended',!parking&&prefs.available);
         this._write('cameraOverspeedStatus',!prefs.available?prefs.reason:
             'Мигание '+(prefs.visualFlash?'вкл':'выкл')+' • звук выбран '+(prefs.soundEnabled?'вкл':'выкл')+temporary);
-        this._write('cameraOverspeedHint',feedback&&feedback.command==='overspeed-preferences'?feedback.message:
-            'Знак не меняется. 60/+20: сигнал только свыше 80 км/ч');
+        this._write('cameraOverspeedHint',parking||(feedback&&feedback.command==='overspeed-preferences'?feedback.message:
+            'Знак не меняется. 60/+20: сигнал только свыше 80 км/ч'));
         this._write('cameraVisualFlash','Мигание при превышении');
         this._write('cameraSoundEnabled','Включать звуковой сигнал');
         this._write('cameraSoundAppear','Сигнал при появлении камеры');
         Object.keys(OVERSPEED_CHECKS).forEach(name=>{
-            this._setEnabled(name,prefs.available);this._setSelected(name,prefs.available?prefs[OVERSPEED_CHECKS[name]]:false);
+            this._setEnabled(name,!parking&&prefs.available);this._setSelected(name,prefs.available?prefs[OVERSPEED_CHECKS[name]]:false);
         });
         Object.keys(OVERSPEED_SLIDERS).forEach(name=>{
             const config=OVERSPEED_SLIDERS[name],value=prefs.available?prefs[config.key]:null;
@@ -1438,7 +1466,7 @@ class WazeClusterApp extends OnlineApp {
             this._writeCell(name,'TextDescription',config.label+': '+(value===null?'нет подтверждённых данных':
                 config.format?config.format(value):'+'+value+' км/ч'),'Text',0);
             this._writeCell(name,'Value',value===null?0:shown,'SInt',0);
-            this._setEnabled(name,prefs.available);
+            this._setEnabled(name,!parking&&prefs.available);
         });
         this._write('cameraAudioStatus','Звук '+(prefs.audioAvailable?'доступен':'недоступен')+': '+prefs.audioReason);
         this._renderGpsReset(state, feedback);
@@ -1710,15 +1738,48 @@ class WazeClusterApp extends OnlineApp {
         this._pageVisible(page,visible);
     }
 
+    _parkedPage(page) {
+        return this._visible && this._shownPage===page && this._pages[page] && !this._parking.reason() && !this._shuttingDown;
+    }
+
+    _parkingChanged() {
+        if(!this._visible||this._shuttingDown)return;
+        if(this._parking.reason()){
+            this._atlasStage.finishNudge(false);
+            this._atlasStage.cancelTouch(false);
+            Object.values(this._atlasProposals).forEach(proposal=>clearTimeout(proposal.timer));
+            this._atlasProposals={};
+            this._cancelCameraHold('PARKING_LOST');
+        }
+        this._syncPlacementPreview();
+        this._renderCameraCard();
+        this._renderAlertPreferences();
+        this._renderOverspeedPreferences();
+        if(this._shownPage==='main')this._render();
+        this._renderAtlas();
+    }
+
+    _syncPlacementPreview() {
+        const page=this._shownPage, panel=this._atlasPanels[page]||{};
+        const editing=page==='calibration'||page==='cameraDetail'&&panel.cameraOutput==='all';
+        const state=this._cameras.link==='up'&&this._cameras.state;
+        if(!editing||!this._parkedPage(page)||!state||state.alert||state.displayTest&&state.displayTest.active){
+            this._stopAtlasPreview(true);
+            return;
+        }
+        if(!this._atlasLayoutEditor&&state.capabilities&&state.capabilities.layoutPreview===true&&
+            cameraDiagnostics.action(state,'displayTest').allowed)this._startAtlasPreview();
+    }
+
     _startAtlasPreview() {
-        if(this._atlasLayoutEditor&&this._atlasLayoutEditor.id)return;
+        if(this._atlasLayoutEditor||!this._parkedPage(this._shownPage))return;
         const local={id:this._cameraClientId+'-layout-'+(++this._cameraCommandSequence).toString(36),
             revision:0,scale:null,starting:true,message:''};
         this._atlasLayoutEditor=local;
         local.requestId=this._cameraCommand({cmd:'layout-preview-start',session:local.id});
         if(!local.requestId){local.starting=false;local.id=null;local.message=this._cameras.diagnostic();return;}
         local.lease=setInterval(()=>{
-            if (this._atlasLayoutEditor!==local || !local.live) return;
+            if (this._atlasLayoutEditor!==local || !local.live || !this._parkedPage(this._shownPage)) return;
             this._cameras.send({cmd:'layout-preview-keep',session:local.id});
         },2000);
         if(local.lease.unref)local.lease.unref();
@@ -1736,14 +1797,14 @@ class WazeClusterApp extends OnlineApp {
     _sendAtlasPreviewScale(local) {
         clearTimeout(local.scaleTimer);
         local.scaleTimer=null;
-        if(this._atlasLayoutEditor!==local||!local.id||local.sentRevision===local.revision)return;
+        if(this._atlasLayoutEditor!==local||!this._parkedPage(this._shownPage)||!local.id||local.sentRevision===local.revision)return;
         local.sentRevision=local.revision;
         this._cameras.send({cmd:'layout-preview',session:local.id,scalePct:local.scale,revision:local.revision});
     }
 
     _setAtlasPreviewScale(step) {
         const local=this._atlasLayoutEditor;
-        if(!local||!local.live||local.saving||!Number.isInteger(step)||step<0||step>10)return;
+        if(!this._parkedPage(this._shownPage)||!local||!local.live||local.saving||!Number.isInteger(step)||step<0||step>10)return;
         const scale=75+5*step;
         if(local.scale===scale)return;
         local.scale=scale;local.revision++;local.message='';
@@ -1792,6 +1853,12 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _flushAtlasInput() {
+        if(this._parking.reason()){
+            this._atlasStage.finishNudge(false);
+            Object.values(this._atlasProposals).forEach(proposal=>clearTimeout(proposal.timer));
+            this._atlasProposals={};
+            return;
+        }
         this._atlasStage.finishNudge(true);
         Object.values(this._atlasProposals).forEach(proposal=>proposal.send());
     }
@@ -1862,9 +1929,10 @@ class WazeClusterApp extends OnlineApp {
         if(name==='atlasCameraOpen'){
             const caller=this._atlasCaller(name);
             this._atlasPanels.cameraDetail={sheet:0,edit:null,cameraOutput:'all'};
-            stage.focus.cameraDetail='atlasPreviewStart';
+            stage.focus.cameraDetail='atlasPreviewHud';
             if(page==='cameraDetail'){
                 this._atlasVisits.push({destination:page,caller});
+                this._syncPlacementPreview();
                 this._renderAtlas();
                 return;
             }
@@ -1874,9 +1942,6 @@ class WazeClusterApp extends OnlineApp {
         if(cameraPanel && cameraPanel.cameraOutput){
             if(name==='atlasCameraClose'||name==='atlasBack'){
                 return this._returnAtlas(page);
-            }
-            if(name==='atlasPreviewStart'){
-                this._startAtlasPreview();this._renderAtlas();return;
             }
             if(name==='atlasPreviewSave'){
                 const local=this._atlasLayoutEditor;
@@ -1899,6 +1964,7 @@ class WazeClusterApp extends OnlineApp {
                 this._renderAtlas();return;
             }
         }
+        if(name==='atlasCalibrationTarget')return this._switchCalibrationTarget();
         const output=/^atlasCameraOutput:(hud|map):([01])$/.exec(name);
         if(page==='cameraDetail' && output){
             const key=output[1]==='hud'?'hud':'cluster';
@@ -1950,7 +2016,7 @@ class WazeClusterApp extends OnlineApp {
             const output=/^atlasMapOutput:(cluster|hud):([01])$/.exec(name);
             if(output){
                 this._control.setMapOutput(output[1],output[2]==='1');
-            }else{
+            }else if(this._parkedPage('main')){
                 const step=phoneMaps.stepFor(name,this._atlasScale.get('atlasCenterMapScale'));
                 if(Number.isInteger(step) && step>=0 && step<=12){
                     try { this._atlasScale.set('atlasCenterMapScale',step); }
@@ -2055,7 +2121,8 @@ class WazeClusterApp extends OnlineApp {
         }else view=atlasDetail.model(page, {
             state, version:this._packageJson.version, written:this._written, serviceReady:!!state, atlasPanel:this._atlasPanels[page],
             phoneMaps:page==='main' ? phoneMaps.status(this._control,this._atlasScale) : null,
-            centralCameraScalePct:centralScale,layoutEditor:this._atlasLayoutEditor,
+            centralCameraScalePct:centralScale,layoutEditor:this._atlasLayoutEditor,parkingReason:this._parking.reason(),
+            parkedMapControls:PARKED_MAP_CONTROLS,
             region:page === 'regions' ? this._regionView() : null, snapshot:this._diagnosticSnapshot,
             diagnosticService:this._diagServiceTab,
             target:this._cameraCardTarget, testGuard:this._cameraTestGuard(this._cameraCardTarget), diagnosticState:page === 'diagnostics' ? this._cameraDiagnosticState() : null
@@ -2098,12 +2165,12 @@ class WazeClusterApp extends OnlineApp {
         }
         const status='atlasStatus'+stem;
         const pageStatus=page==='main' && view.sheet===0?
-            phoneMaps.outputLines(view.maps).concat(view.maps.error).filter(Boolean).join('   |   '):[view.title,view.lead].filter(Boolean).join(' · ');
+            phoneMaps.outputLines(view.maps).concat(view.maps.error).filter(Boolean).join('   |   '):[view.title,view.parkingReason||view.lead].filter(Boolean).join(' · ');
         this._write(status,home?(this._written.tripStatus||'Маяк · Главная'):pageStatus);
         // Clear obsolete warnings before an upload. Telemetry updates for the
         // same active camera can retain the preceding frame until its replacement.
         const context = home ? [page, view.phase, view.cameraId, view.limit, view.limitScope, view.side].join(':')
-            : (page === 'cameraDetail' || page === 'geo') ? page + signature : page;
+            : (page === 'cameraDetail' || page === 'geo') ? page + signature : page + (view.parkingReason||'');
         const surfaceContext=stem+':'+context;
         images.wantedContext = surfaceContext;
         this._setVisibleComp(name,!interactive && images.context===surfaceContext);
@@ -2308,6 +2375,8 @@ class WazeClusterApp extends OnlineApp {
         }
         logger.info(`robertn_waze_cluster shutdown: ${JSON.stringify(reason)}`);
         this._shuttingDown = true;
+        this._stopAtlasPreview(true);
+        this._parking.stop();
         this._atlasStage.close();
         clearTimeout(this._cameraCommandTimer); this._cameraCommandTimer=null;
         clearTimeout(this._hideTimer);

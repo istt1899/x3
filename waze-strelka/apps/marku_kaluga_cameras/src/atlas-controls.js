@@ -65,7 +65,7 @@ const labels = {
     cameraSoundDistance:'Дистанция сигнала', cameraSoundRepeat:'Повтор сигнала', cameraSoundAppear:'Звук при появлении',
     cameraDiagAudio:'Проверить звук', cameraOverspeedRecommended:'Рекомендуемые параметры', cameraOverspeedResultMore:'Подробнее о команде',
     cameraCardOutput:'Вывод предупреждений', cameraCardScale:'Размер карточки', cameraCardBrightness:'Яркость', cameraCardTransparency:'Прозрачность',
-    cameraTestStart:'Тест изображения', cameraCardPosition:'Положение карточки', cameraCardReset:'Базовый профиль', cameraCardSave:'Сохранить и выйти',
+    cameraCardReset:'Базовый профиль', cameraCardSave:'Готово',
     cameraCardLeft:'Сместить влево', cameraCardRight:'Сместить вправо', cameraCardUp:'Сместить вверх', cameraCardDown:'Сместить вниз',
     cameraCardX:'X · Горизонталь', cameraCardY:'Y · Вертикаль', cameraPositionTest:'Тест изображения', cameraResultMore:'Подробнее о команде',
     cameraUpdate:'Проверить обновление', cameraRollback:'Вернуть прежнюю базу', cameraDatabaseResultMore:'Подробнее о команде',
@@ -85,8 +85,8 @@ const groups = {
     alerts:[['Настройки предупреждений',['cameraEnable','cameraWarningDistance','cameraOverspeedLink','cameraDistanceRecommended','cameraAlertsResultMore']]],
     database:[['Управление базой',['cameraUpdate','cameraCoverageDetails','cameraRollback','cameraDatabaseResultMore']]],
     calibration:[
-        ['Положение и вид',['cameraCardX','cameraCardY','cameraCardScale','cameraCardBrightness','cameraCardTransparency','cameraTestStart','cameraCardSave']],
-        ['Вывод и состав',['cameraCardOutput','cameraCardPosition','cameraCardReset']]
+        ['Положение и вид',['cameraCardX','cameraCardY','cameraCardScale','cameraCardBrightness','cameraCardTransparency']],
+        ['Вывод и сброс',['cameraCardOutput','cameraCardReset']]
     ],
     position:[
         ['Расположение карточки',['cameraCardLeft','cameraCardRight','cameraCardUp','cameraCardDown','cameraCardX','cameraCardY']],
@@ -134,11 +134,9 @@ function sheetGroups(page,v,written) {
                 item.enabled = item.enabled && c.layout.allowed && item.step !== null;
                 item.max = sliders[id][0];
                 item.kind = 'slider';
-            } else if (id === 'cameraTestStart' || id === 'cameraPositionTest') {
+            } else if (id === 'cameraPositionTest') {
                 item.label = c.testActive ? 'Скрыть тест' : 'Тест изображения';
                 item.enabled = item.enabled && c.test.allowed;
-            } else if (id === 'cameraCardSave') {
-                item.enabled = item.enabled && c.save.allowed;
             } else if (id === 'cameraCardReset') {
                 item.enabled = item.enabled && c.layout.allowed;
             } else if (id === 'cameraCardOutput') {
@@ -148,7 +146,12 @@ function sheetGroups(page,v,written) {
             return item;
         });
     }
-    if (page === 'main') return phoneMaps.groups(v,regular);
+    if (page === 'main') return phoneMaps.groups(v,regular).map(([label, items],index) => {
+        if (v.parkingReason && index > 0) items.forEach(item => {
+            if (item.source === 'atlasCenterMapScale' || (v.parkedMapControls||[]).includes(item.source)) item.enabled=false;
+        });
+        return [label,items];
+    });
     if (page === 'about') {
         return [group('Справка и настройки', [
             {command:'atlasCompositionOpen:hud',label:'Состав уведомления HUD',enabled:true},
@@ -157,6 +160,8 @@ function sheetGroups(page,v,written) {
     }
     if (page === 'calibration') {
         const sheets = groups.calibration.map(pair => group(pair[0], regular(pair[1])));
+        sheets[0][1].unshift({command:'atlasCalibrationTarget',source:'cameraCardPosition',enabled:true,
+            label:v.calibration.target==='hud'?'Перейти к приборам':'Перейти к HUD'});
         sheets.push(group('Состав уведомления', v.calibration.composition));
         return sheets;
     }
@@ -205,6 +210,12 @@ function apply(v,context) {
     const index=Number.isInteger(panel.sheet)?Math.max(0,Math.min(all.length-1,panel.sheet)):0;
     const sheet=all[index]||['',[]];
     const items=sheet[1];
+    if(v.parkingReason && ['alerts','types','overspeed'].includes(v.page)){
+        items.forEach(item=>{
+            if(!['cameraEnable','cameraOverspeedLink','cameraAlertsResultMore','cameraOverspeedResultMore','cameraDiagAudio'].includes(item.source))
+                item.enabled=false;
+        });
+    }
     if(sheet[2])v.resultBlock=sheet[2];
     const editor=panel.edit&&items.find(it=>it.command==='atlasEdit:'+panel.edit && it.enabled);
     v.sheet=index;v.sheets=all.length;v.group=sheet[0];v.edit=null;
@@ -227,7 +238,9 @@ function apply(v,context) {
             {x:24+i*260,y:90,w:250,h:58} : {x:546,y:450,w:508,h:58}));
     }
     if (v.calibration && v.page==='calibration' && index===2) v.compositionSheet=true;
-    v.buttons.push(nav('atlasBack','Назад',24,190));
+    const placement=v.page==='calibration'&&index===0;
+    v.buttons.push(placement?Object.assign(nav('cameraCardSave','Готово',24,190),{source:'cameraCardSave'}):
+        nav('atlasBack','Назад',24,190));
     if(index>0)v.buttons.push(nav('atlasSheet:'+(index-1),
         v.page==='main'?all[index-1][0]:'Назад по разделу',762,394));
     if(index+1<all.length)v.buttons.push(nav('atlasSheet:'+(index+1),

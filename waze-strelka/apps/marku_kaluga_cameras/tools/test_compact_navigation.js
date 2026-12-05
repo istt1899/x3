@@ -81,31 +81,27 @@ let count=0;function ok(text){console.log('ok '+(++count)+' - '+text);}
 
     h.reset();const s=state();s.displayTest={active:true,pinned:true,target:'hud'};h.setState(s);const original=JSON.stringify(s.cardLayout),prefs=JSON.stringify([s.alertPreferences,s.overspeedPreferences,s.outputs]);
     commands.length=0;press('cameraMapSetup');assert.strictEqual(h.current(),N.cal);assert.strictEqual(app._cameraCardTarget,'map');assert(c.cameraCalibrationTitle.text().includes('Приборы'));
-    assert(c.cameraTestStart.text().includes('Показать тест'));assert.strictEqual(commands.length,0);assert.strictEqual(s.displayTest.target,'hud');
+    assert(!c.cameraTestStart.visible);assert.strictEqual(commands.length,0);assert.strictEqual(s.displayTest.target,'hud');
     await h.back();assert.strictEqual(h.current(),N.hub);assert.strictEqual(commands.length,0);
-    press('cameraHudSetup');await h.back();press('cameraMapSetup');press('cameraTestStart');assert.strictEqual(commands.length,1);assert.strictEqual(commands[0].cmd,'display-test');assert.strictEqual(commands[0].target,'map');
-    ack('Приборы: renderer подтвердил показ','shown',v=>{v.displayTest={active:true,pinned:true,target:'map'};});
-    assert.strictEqual(JSON.stringify(s.cardLayout),original);assert.strictEqual(JSON.stringify([s.alertPreferences,s.overspeedPreferences,s.outputs]),prefs);
-    press('cameraTestStart');assert.strictEqual(commands[1].cmd,'display-test-stop');ack('Тест скрыт','finished',v=>{v.displayTest.active=false;});
-    c.cameraCardScale.propose(10);await tick();assert.strictEqual(commands[2].target,'map');assert.strictEqual(commands[2].scalePct,125);assert.strictEqual(c.cameraCardScale.cells['0:Value'],9,'only confirmed 120% is shown');
+    press('cameraHudSetup');await h.back();press('cameraMapSetup');
+    c.cameraCardScale.propose(10);await tick();assert.strictEqual(commands[0].target,'map');assert.strictEqual(commands[0].scalePct,125);assert.strictEqual(c.cameraCardScale.cells['0:Value'],9,'only confirmed 120% is shown');
     ack('Применено','finished',v=>{v.cardLayout.map.scalePct=125;v.rendererDetails.map.layout.settings.scalePct=125;});
-    press('cameraCardReset');assert.strictEqual(commands[3].target,'map');assert.strictEqual(JSON.stringify(s.cardLayout.hud),JSON.stringify(JSON.parse(original).hud));
-    h.reset();ok('HUD preview survives map entry/back; explicit target replaces preview, independent profile proposals wait for confirmation');
+    press('cameraCardReset');assert.strictEqual(commands[1].target,'map');assert.strictEqual(JSON.stringify(s.cardLayout.hud),JSON.stringify(JSON.parse(original).hud));
+    assert.strictEqual(JSON.stringify([s.alertPreferences,s.overspeedPreferences,s.outputs]),prefs);
+    h.reset();ok('Opening the placement editor leaves independent profiles and diagnostic preview untouched');
 
-    h.setState(state());await h.enter(N.cal);press('cameraCardSave');assert.strictEqual(h.current(),N.cal);ack('Сохранено','requested');assert.strictEqual(h.current(),N.cal);
-    ack('Тест скрыт; настройки сохранены','finished',v=>{v.displayTest.active=false;v.storage={persistent:true,settingsSaved:true};});assert.strictEqual(h.current(),N.hub);
-    for(const scenario of ['temporary','error','still-active']){
-        h.reset();h.setState(state());await h.enter(N.cal);press('cameraCardSave');
-        ack(scenario,scenario==='error'?'error':'finished',v=>{if(scenario==='temporary')v.storage={persistent:false,settingsSaved:false};if(scenario==='still-active')v.displayTest.active=true;});
-        assert.strictEqual(h.current(),N.cal,scenario+' cannot leave calibration');
-    }
-    h.reset();h.setState(state());await h.enter(N.cal);press('cameraCardSave');await h.back();ack('Позднее сохранение','finished');assert.strictEqual(h.current(),N.hub,'late Done result cannot force navigation');
+    h.setState(state());await h.enter(N.cal);
+    app._cameraCommand({cmd:'card-layout',target:'hud',x:500});
+    const beforeDone=commands.length;
+    press('cameraCardSave');assert.strictEqual(h.current(),N.hub);
+    assert.strictEqual(commands.length,beforeDone,'Done exits without a diagnostic command');
+    ack('Позднее сохранение','finished');assert.strictEqual(h.current(),N.hub,'late write result cannot force navigation');
     h.reset();h.setState(state());await h.enter(N.cal);app._cameraCommand({cmd:'card-layout',target:'hud',x:500});
     const longFailure='Подробный отказ записи настроек '.repeat(34).slice(0,1024).trim();ack(longFailure,'error');
     const reading=[c.cameraCommand.text(),c.cameraCommandMore.text()].concat(Array.from({length:30},(_,i)=>c['cameraCardResultLine'+(i+3)]).filter(row=>row.visible).map(row=>row.text()));
     assert.strictEqual(reading.filter(t=>t.trim()).join(' '),longFailure,'all calibration failure characters have visible, focusable reading rows');
     for(let i=3;i<=32;i++)if(c['cameraCardResultLine'+i].visible)assert.strictEqual(c['cameraCardResultLine'+i].desc.properties.Focusable.value,3);
-    ok('Done requires finished + stopped + persistent saved; temporary/error/pending stay and late result cannot navigate');
+    ok('Done returns immediately, late writes cannot navigate and errors remain readable');
 
     for(const scenario of ['missing','stale','future','moving','output-off']){
         h.reset();const v=state();if(scenario==='missing')v.gpsFix=null;if(scenario==='stale')v.gpsFix.motionTimeMs-=3001;

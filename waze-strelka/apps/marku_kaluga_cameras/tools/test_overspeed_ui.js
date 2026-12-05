@@ -61,7 +61,12 @@ function rows(report,live,page){let result=[],block=0;while(true){const p=diagno
 let count=0;
 function check(label,fn){fn();console.log('ok '+(++count)+' - '+label);}
 (async()=>{
-    await app._setupRhmi();apply(state());await tick();
+    await app._setupRhmi();
+    app._parking._setState(true);
+    app._visible=true;
+    app._shownPage='overspeed';
+    app._pages.overspeed=true;
+    apply(state());await tick();
     check('native order, two checkboxes, two 0–30 sliders and explicit recommendation',()=>{
         const camera=ui.containers['11'].components,section=xml.split('<container id="11"')[1].split('</container>')[0];
         const names=[],regex=/<component id="(\d+)"/g;let match;while((match=regex.exec(section)))names.push(camera[match[1]].name);

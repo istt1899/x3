@@ -44,7 +44,8 @@ function calibrationModel(context,target) {
     const state=context.state, live=state||{}, profile=(live.cardLayout||{})[target]||null;
     const output=(live.outputs||{})[target==='hud'?'hud':'cluster'];
     const testActive=!!(live.displayTest && live.displayTest.active && live.displayTest.target===target);
-    const layout=diagnostics.action(state,'cardLayout'), save=diagnostics.action(state,'displayTestStop');
+    const parked=context.parkingReason?{allowed:false,reason:context.parkingReason}:null;
+    const layout=parked||diagnostics.action(state,'cardLayout'), save=diagnostics.action(state,'displayTestStop');
     let test=testActive ? save : (context.testGuard || diagnostics.action(state,'displayTest'));
     if(!testActive && test.allowed && output!==true) {
         test={allowed:false,reason:(target==='hud'?'Проекция HUD':'Приборная панель')+' выключена. Откройте «Вывод и состав» и включите этот выход.'};
@@ -55,11 +56,11 @@ function calibrationModel(context,target) {
         storage.settingsSaved===true&&storage.persistent===true?'Изменения сохранены в автомобиле':
         'Сохранение ожидает подтверждения сервиса');
     const options=composition.rows(target,state);
-    const compositionGuard=diagnostics.action(state,'cardLayout');
+    const compositionGuard=layout;
     const compositionAvailable=!!(live.capabilities && live.capabilities.cardComposition===true && live.cardComposition && live.cardComposition[target]);
     return {target,profile,output,canOutput:!!camera.outputCommand(state,target==='hud'?'hud':'cluster'),layout,save,test,testActive,storageText,
         positionHint:written.cameraPositionHint,
-        compositionReason:!compositionAvailable?'Обновите сервис для настройки состава уведомления':!compositionGuard.allowed?compositionGuard.reason:'',
+        compositionReason:parked?parked.reason:!compositionAvailable?'Обновите сервис для настройки состава уведомления':!compositionGuard.allowed?compositionGuard.reason:'',
         composition:options.map(option=>({command:'atlasComposition:'+option.key,kind:'toggle',key:option.key,
             label:option.label,description:option.description,selected:compositionAvailable?option.enabled:null,
             enabled:compositionAvailable&&compositionGuard.allowed}))};
@@ -153,13 +154,13 @@ function model(page, input) {
             ['Канал',over.audioReason]]);
     }else if(page==='calibration'||page==='position'){
         const c=calibrationModel(context,target), profile=c.profile||{};
-        v.title=(page==='position'?'Положение':'Калибровка')+(target==='hud'?' HUD':' на приборах');
+        v.title='Уведомление · '+display;
         v.calibration=c;
         const renderer=(live.rendererDetails||{})[target]||{};
         v.preview={x:profile.x,y:profile.y,size:profile.scalePct,brightness:profile.brightnessPct,opacity:profile.opacityPct,
             canvas:renderer.layout&&renderer.layout.canvas,target,
             card:((live.atlasSamples||{}).calibrationCards||{})[target]};
-        set(display,c.testActive?'Тест включён':outputText(c.output),[
+        set(display,outputText(c.output),[
             ['X · Горизонталь',unit(Number.isFinite(profile.x)?profile.x/10:null,'%')],['Y · Вертикаль',unit(Number.isFinite(profile.y)?profile.y/10:null,'%')],
             ['Размер',unit(profile.scalePct,'%')],['Яркость',unit(profile.brightnessPct,'%')],['Прозрачность',unit(Number.isFinite(profile.opacityPct)?100-profile.opacityPct:null,'%')]]);
     }else if(page==='main'){
@@ -203,7 +204,13 @@ function model(page, input) {
     }
     if(page==='regions')v.feedback=v.regionResult;
     if(page==='diagnostics')v.feedback=v.report.command;
+    if(['calibration','position','alerts','types','overspeed','main'].includes(page)){
+        v.parkingReason=context.parkingReason||'';
+        if(page==='main')v.parkedMapControls=context.parkedMapControls;
+        if(v.parkingReason&&page!=='main')v.feedback=v.parkingReason;
+    }
     const view=controls.apply(v,context);
+    if(page==='main' && (v.sheet===0 || v.sheet===v.sheets-1)) v.parkingReason='';
     if(page==='cameraDetail'){
         const slots={atlasCameraOpen:[24,649],tripCameraDiagnostics:[695,556],atlasBack:[1273,291]};
         view.buttons.forEach(button=>{
@@ -259,6 +266,7 @@ function row(cv,label,value,x,y,w,compact) {
 }
 function buttonIcon(b) {
     if(b.command==='atlasBack')return 'back';
+    if(b.command==='cameraCardSave')return 'check';
     if(b.kind==='nav')return b.command==='atlasEditClose'?'check':'next';
     if(b.kind==='editor'||b.kind==='number')return 'settings';
     if(/Camera|cameraDetail|TypesLink/.test(b.command))return 'camera';
@@ -383,10 +391,11 @@ function calibrationInfo(cv,v) {
     words(cv,v.side,593,123,22,225,P.focus,false,'right');
     profileDrawing(cv,calibrationPreview(v),left,137,width,113);
     const messages=[];
-    if(!c.test.allowed)messages.push(['Тест',c.test.reason||'Сервис не разрешил тест']);
-    if(!c.layout.allowed && c.layout.reason && c.layout.reason!==c.test.reason)messages.push(['Настройка',c.layout.reason]);
+    if(v.parkingReason)messages.push(['',v.parkingReason]);
+    else if(c.output!==true)messages.push(['','Образец на центральном экране.']);
+    if(!v.parkingReason && !c.layout.allowed && c.layout.reason)messages.push(['Настройка',c.layout.reason]);
     if(v.feedback && v.feedback!==dash && !messages.some(m=>m[1]===v.feedback))messages.push(['',v.feedback]);
-    if(c.storageText && !messages.some(m=>m[1]===c.storageText))messages.push(['',c.storageText]);
+    if(!v.parkingReason && c.storageText && !messages.some(m=>m[1]===c.storageText))messages.push(['',c.storageText]);
     let pos=280;
     const shown=messages.slice(0,4);
     shown.forEach((m,i)=>{
@@ -568,7 +577,8 @@ function drawSummary(cv,page,v) {
         } else {
             v.rows.forEach((r,i)=>row(cv,r[0],r[1],26,81+i*34,637,true));
             const c=v.calibration;
-            paragraph(cv,c.test.allowed?v.feedback||v.side:c.test.reason,710,100,28,840,33,c.test.allowed?P.text:P.gold,2);
+            const reason=!c.layout.allowed&&c.layout.reason;
+            paragraph(cv,reason||v.feedback||v.side,710,100,28,840,33,reason?P.gold:P.text,2);
             paragraph(cv,c.storageText,710,174,25,840,29,P.dim,2);
         }
         return;

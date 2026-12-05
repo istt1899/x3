@@ -6,7 +6,7 @@ const assert=require('assert'),fs=require('fs'),path=require('path'),Module=requ
 const appDir=path.join(__dirname,'..'),manifest=JSON.parse(fs.readFileSync(path.join(appDir,'mgu-app.json'),'utf8'));
 const folder=path.join(appDir,manifest.tree,'rhmiData/uiDescriptions/ID7');
 const ui=JSON.parse(fs.readFileSync(path.join(folder,'uiDescription.json'),'utf8')),xml=fs.readFileSync(path.join(folder,'application.xml'),'utf8');
-function create(){
+function create({parked=true}={}){
     const byName={},commands=[],stats={cameraOpens:0,cameraCloses:0,controlCloses:0,gpsStops:0,active:0,inactive:0,hmi:0};
     class Component extends EventEmitter{
         constructor(id,desc){super();this.id=Number(id);this.desc=desc;this.cells={};this.enabled=true;this.selected=null;this.step=null;this.resources=0;this.visible=true;
@@ -70,7 +70,10 @@ function create(){
     app._cameras.send=command=>{commands.push(Object.assign({},command));return true;};app._cameras.link='up';
     app._control.open=()=>{};app._control.close=()=>{stats.controlCloses++;};app._logs.close=()=>{};
     app._gpsBridge.running=true;app._gpsBridge.enabled=true;app._gpsBridge.stop=()=>{stats.gpsStops++;};
+    app._parking.start=()=>app._parking._setState(parked);
+    app._parking.stop=()=>app._parking._setState(null);
     return {app,byName,rhmi,commands,stats,ui,xml,manifest,
+        setParking(state){parked=state;app._parking._setState(state);},
         setState(state){app._cameras.state=state;app._cameras.emit('change');},
         reset(){clearTimeout(app._cameraCommandTimer);app._cameraCommandTimer=null;app._cameraPending=null;app._cameraFeedback=null;
             app._cameras.commandError=null;app._cameras.commandErrorRequestId=null;},

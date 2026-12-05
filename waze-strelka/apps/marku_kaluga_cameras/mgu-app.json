@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "marku_kaluga_cameras",
-  "version": "0.13.16",
-  "tree": "marku_kaluga_cameras@0.13.16",
+  "version": "0.13.17",
+  "tree": "marku_kaluga_cameras@0.13.17",
   "modules": [
     "src/robertn_waze_cluster.js",
     "src/i18n.js",
@@ -17,6 +17,7 @@
     "src/trip_view.js",
     "src/bmw_gps_bridge.js",
     "src/bmw_speed_bridge.js",
+    "src/bmw_parking_bridge.js",
     "src/diagnostics_view.js",
     "src/bmw_navigation_bridge.js",
     "src/bmw_gong_player.js",

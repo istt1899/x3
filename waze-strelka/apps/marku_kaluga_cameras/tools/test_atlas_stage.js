@@ -765,10 +765,12 @@ async function phoneMapControls() {
         assert.deepStrictEqual([saved.cluster,saved.hud],[0,0]);
         assert.deepStrictEqual(writes.map(m=>m.cmd),['cluster','hud','cluster','hud']);
 
-        press(h,'atlasSheet:1');press(h,'atlasMapBigger');
+        press(h,'atlasSheet:1');
+        assert(!key('atlasMapBigger'));
+        press(h,'atlasEdit:atlasCenterMapScale');await tick();
+        app._atlasAction('atlasValue:atlasCenterMapScale:8');
         assert.strictEqual(new Scale(dir).get('atlasCenterMapScale'),105,'preview scale survives app recreation');
         assert.strictEqual(writes.length,4,'editing central preview preserves display outputs');
-        press(h,'atlasEdit:atlasCenterMapScale');await tick();
         app._atlasAction('atlasValue:atlasCenterMapScale:3');
         assert.strictEqual(new Scale(dir).get('atlasCenterMapScale'),80);
         press(h,'atlasEditClose');await tick();press(h,'atlasSheet:2');
@@ -813,7 +815,7 @@ async function phoneMapControls() {
         control.patch.send=msg=>{restore.push(msg);return true;};
         control._onPatch({ev:'status',state:'original',aa:{state:'original'}});
         await h.enter('ST_OnlineApps_WazeCluster');
-        press(h,'atlasSheet:6');
+        press(h,'atlasSheet:5');
         assert.strictEqual(stage.view.group,'Подключение');
         assert.strictEqual(restore.length,0,'opening recovery changes no patch settings');
         assert(!key('wocRestart'),'reboot is offered only when requested by the tool');

@@ -3,7 +3,7 @@
 
 const names = {cluster:'Приборная панель', hud:'Проекция HUD'};
 const center = 'atlasCenterMapScale';
-const layouts = ['Вывод карты','Центральный экран','Проекция HUD','Приборная панель','Параметры навигации','Другие разделы','Подключение'];
+const layouts = ['Вывод карты','Центральный экран','Проекция HUD','Приборная панель','Параметры навигации','Подключение'];
 const connectionSheet = layouts.length - 1;
 const outputLabels = {
     off:'Вывод выключен',
@@ -72,9 +72,7 @@ function groups(v, regular) {
     const step=(m.centerScale-65)/5;
     const preview={source:center,command:'atlasEdit:atlasCenterMapScale',label:'Размер предпросмотра',value:m.centerScale+' %',
         step,max:12,kind:'slider',enabled:Number.isInteger(step) && step>=0 && step<=12};
-    const centerButtons=[preview,
-        {command:'atlasMapSmaller',label:'Уменьшить на 5 %',enabled:preview.enabled && step>0},
-        {command:'atlasMapBigger',label:'Увеличить на 5 %',enabled:preview.enabled && step<12}];
+    const centerButtons=[preview];
     const hud=regular(['wocHudSize','wocHudLeft','wocHudRight','wocHudUp','wocHudDown','wocHudCentre']);
     hud.forEach(item=>{
         if(!item)return;
@@ -85,7 +83,7 @@ function groups(v, regular) {
         }else if(!m.offset) item.enabled=false;
     });
     const sets=[outputs,centerButtons,hud,regular(['wocAaZoomOut','wocAaZoomIn']),
-        regular(['wocGuide','wocProfile','wocAaCard','wocHudOpacity']),regular(['wocCameras','wocLogs']),
+        regular(['wocGuide','wocProfile','wocAaCard','wocHudOpacity']),
         regular(['wocDisable','wocEnable','wocAaEnable','wocRestart'])];
     return sets.map((items,index)=>[layouts[index],items.filter(Boolean)]);
 }
@@ -160,5 +158,6 @@ function draw(cv,v,words,P,compact) {
     }
     words(cv,line,x,y,26,room,P.text,true);
     words(cv,(sheet===1 && m.centerError)||m.error||note,x,y+38,22,room,(m.error || sheet===1 && m.centerError)?P.gold:P.dim);
+    if(v.parkingReason)words(cv,v.parkingReason,x,y+82,22,room,P.gold);
 }
 module.exports={status,groups,draw,diagram,stepFor,outputLines,homeStatus};
