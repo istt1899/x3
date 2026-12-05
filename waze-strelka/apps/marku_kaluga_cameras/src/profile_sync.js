@@ -34,7 +34,7 @@ const { RENDER_PATH, PATCH_PATH, renderMapSettings } = require('./waze_cluster_c
 
 const POLL_MS = 5000;
 const RENDER_STATUS_PATH = '/run/waze-on-cluster/status.json';
-/* Without a snapshot, leave the renderer's single control socket free between probes. */
+/* Leave the renderer's single control socket free between background probes. */
 const RENDER_PROBE_MS = 30000;
 const READ_MS = 3000;
 /* a proxy that failed to start: set up again after this, then less often */
@@ -435,13 +435,17 @@ class ProfileSync extends EventEmitter {
             }
             return;
         }
-        let status;
+        let status, snapshotAt;
         try {
+            snapshotAt = Math.floor(fs.statSync(this._renderStatusPath).mtimeMs);
             status = JSON.parse(fs.readFileSync(this._renderStatusPath, 'utf8'));
         } catch (e) { /* Older renderers can run without a readable snapshot. */ }
 
         const now = Date.now();
-        if (isRendererStatus(status) && isOutputSetting(status.cluster) && isOutputSetting(status.hud)) {
+        const snapshotAge = now - snapshotAt;
+        // A previous process can leave an intact snapshot with the right settings.
+        if (snapshotAge >= 0 && snapshotAge < this._renderProbeMs &&
+            isRendererStatus(status) && isOutputSetting(status.cluster) && isOutputSetting(status.hud)) {
             if (now >= this._nextRenderProbe && this._observeOutputs(status)) {
                 this._nextRenderProbe = now + this._renderProbeMs;
             }

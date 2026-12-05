@@ -444,6 +444,41 @@ async function main() {
             fs.rmdirSync(dir);
         }
     });
+    await check('a stable snapshot from the previous process cannot hide lost BMW HUD priority', async () => {
+        const patch = new FakePatch(PSOCK);
+        patch.map = settings(1, 1, 0, 0, 0, 0);
+        let renderer = new FakeRender(RSOCK);
+        renderer.hud = 1;
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strelka-priority-'));
+        const snapshot = path.join(dir, 'status.json');
+        fs.writeFileSync(snapshot, JSON.stringify(renderer._status()));
+        const sync = new ProfileSync({
+            readProfile: async () => null, patchPath: PSOCK, renderPath: RSOCK,
+            renderStatusPath: snapshot, renderProbeMs: 120, pollMs: POLL, replyMs: 150
+        });
+        await patch.listen();
+        await renderer.listen();
+        sync.start();
+        try {
+            await until('initial outputs checked', () => sync.profile === null && sync._checkOutputs === false);
+            await renderer.close();
+            renderer = new FakeRender(RSOCK);
+            renderer.hud = 1;
+            renderer.hudKeep = 1;
+            await renderer.listen();
+            fs.utimesSync(snapshot, new Date(0), new Date(0));
+
+            await until('live HUD yields to BMW again', () => renderer.hudKeep === 0);
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'hud', hud_keep_shown: '0' }]);
+            assert.deepStrictEqual([renderer.cluster, renderer.hud], [1, 1]);
+        } finally {
+            sync.stop();
+            await renderer.close();
+            await patch.close();
+            fs.unlinkSync(snapshot);
+            fs.rmdirSync(dir);
+        }
+    });
     await check('live BMW priority is saved after the driver profile becomes readable again', async () => {
         const patch = new FakePatch(PSOCK);
         const renderer = new FakeRender(RSOCK);
