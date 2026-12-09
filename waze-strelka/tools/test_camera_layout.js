@@ -40,7 +40,7 @@ assert(fitted.card.x+fitted.card.width<=353-8&&fitted.card.y+fitted.card.height<
 assert(layers.layoutFor('hud',{width:256,height:88},'test',{scalePct:150}).withinBounds,'minimum readable 75% raster fits exactly');
 assert.strictEqual(layers.layoutFor('hud',{width:255,height:88},'test',{scalePct:150}).withinBounds,false,'a target below 75% cannot silently shrink text further');
 const a={controls:['speed','lane','redlight','belt'],roadConfirmed:true,limitKmh:60,speedKmh:72,overspeed:true,distanceM:233};
-assert.deepStrictEqual(card.presentation(a).controls,['speed','lane','redlight']);
+assert.deepStrictEqual(card.presentation(a).controls,['redlight','belt','lane']);
 assert.strictEqual(card.presentation(a).limit,60);assert.strictEqual(card.presentation(a).overspeed,true);
 const nearby=Object.assign({},a,{roadConfirmed:false});
 assert.strictEqual(card.presentation(nearby).limit,null);assert.strictEqual(card.presentation(nearby).overspeed,false);

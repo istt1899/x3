@@ -173,12 +173,14 @@ function candidate(z, fix, range, diagnostic, tracking) {
     if (diff((hit.bearing + (sign < 0 ? 180 : 0)) % 360, fix.headingDeg) > 32) return reject('HEADING_MISMATCH');
     const end = hit.road.cam - sign;
     const at = hit.road.segments.find(s => s.s <= end && end <= s.s + s.len);
-    if (!at || !z.travel.some(h => diff(h, (at.bearing + (sign < 0 ? 180 : 0)) % 360) <= 35)) return reject('CAMERA_DIRECTION');
+    if (!at) return reject('CAMERA_DIRECTION');
+    const approachCourseDeg = (at.bearing + (sign < 0 ? 180 : 0)) % 360;
+    if (!z.travel.some(h => diff(h, approachCourseDeg) <= 35)) return reject('CAMERA_DIRECTION');
     if (tracking && signedDistance < -passMargin(fix)) {
         if (diagnostic) diagnostic.pastCamera = -signedDistance;
         return reject('CAMERA_PASSED');
     }
-    const result = { id: z.id, way: hit.road.id, sign, distanceM, limitKmh: z.limit, confidence: 'road', roadConfirmed: true };
+    const result = { id: z.id, way: hit.road.id, sign, distanceM, limitKmh: z.limit, confidence: 'road', roadConfirmed: true, approachCourseDeg };
     if (z.facing) result.mappedApproach = true;
     if (z.roadMapLimitSource && hit.road.id === z.roadMapLimitSource.wayId) {
         result.roadMapLimitKmh = z.roadMapLimitKmh;
@@ -672,6 +674,7 @@ function createGuidance(data) {
         transition(previous, clearReason || state.reason, f);
         return active;
     }, reset: () => clear('RESET', null, true), diagnostic: () => Object.assign({}, state),
-    nextAlert: () => next ? { id: next.id, distanceM: next.distanceM } : null, atlasMap, count: zones.length };
+    nextAlert: () => next ? { id: next.id, distanceM: next.distanceM,
+        type: describeCamera(byId[next.id]).type } : null, atlasMap, count: zones.length };
 }
 module.exports = { createGuidance, validPosition, longitudeDelta, insertNearest };

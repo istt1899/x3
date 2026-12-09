@@ -1,11 +1,12 @@
 'use strict';
 const zlib = require('zlib');
 const composition = require('./card-composition');
+const {select: selectLimit} = require('./display-limit');
 const fonts = require('./camera-font.json').sizes.map(s => Object.assign({}, s, { pixels: zlib.inflateSync(Buffer.from(s.alpha,'base64')) }));
 const width = 320, height = 96;
 const types = ['speed', 'lane', 'redlight', 'average', 'belt', 'stopline', 'pedestrian', 'phone', 'signs_marking', 'road_position', 'camera'];
 const captureSides = ['front', 'rear', 'both'];
-const clusterTitles = {
+const controlTitles = {
     speed:'Скорость', lane:'Полоса', redlight:'Светофор', average:'Ср. скорость',
     belt:'Ремень', stopline:'Стоп-линия', pedestrian:'Переход', phone:'Телефон',
     signs_marking:'Разметка', road_position:'Положение ТС', camera:'Камера'
@@ -13,21 +14,47 @@ const clusterTitles = {
 function confirmedDirection(alert) {
     if (alert.captureDirectionVerified === true && captureSides.includes(alert.captureDirection)) return alert.captureDirection;
     const capture = alert.capture;
-    // The guidance classifier also estimates a lens from monitored traffic flow.
-    // That estimate is useful for guidance but cannot identify the photographed bumper.
-    if (!capture || capture.verified !== true || !alert.captureClass || alert.captureClass === 'cross') return 'unknown';
-    if (captureSides.includes(capture.side)) return capture.side;
-    if (alert.dataRegion === 'RU-MOW' && capture.source === 'osm-direction') return 'unknown';
-    return Number.isFinite(capture.facingDeg) && captureSides.includes(alert.captureClass) ? alert.captureClass : 'unknown';
+    return capture && capture.source === 'owner' && capture.verified === true && captureSides.includes(capture.side) ?
+        capture.side : 'unknown';
+}
+function orientationOf(alert) {
+    const capture = alert.capture || {}, facing = alert.cameraFacing || {}, speedcam = alert.speedcamApproach || {};
+    const bearing = value => Number.isFinite(value) && value >= 0 && value < 360;
+    if (capture.source === 'gibdd-text' && capture.verified === true && captureSides.includes(capture.side) &&
+        alert.controlScope === 'enforcement-location') {
+        return {kind: 'traffic', side: capture.side, bearingsDeg: []};
+    }
+    if (!alert.gpsHeld && speedcam.source === 'SpeedCamOnLine' && /^sco:[a-f0-9]{20}$/.test(speedcam.id) && bearing(speedcam.courseDeg)) {
+        return {kind: 'flow', bearingsDeg: [speedcam.courseDeg]};
+    }
+    if (capture.source === 'osm-relation' && bearing(capture.flowDeg)) {
+        return {kind: 'flow', bearingsDeg: [capture.flowDeg]};
+    }
+    if (capture.source === 'osm-direction' && capture.verified === true && facing.state === 'mapped' && Array.isArray(facing.bearingsDeg)) {
+        const bearingsDeg = Array.from(new Set(facing.bearingsDeg.filter(bearing)));
+        if (bearingsDeg.length) return {kind: 'lens', bearingsDeg};
+    }
+    if (!alert.gpsHeld && alert.roadConfirmed === true && bearing(alert.approachCourseDeg)) {
+        return {kind: 'approach', bearingsDeg: [alert.approachCourseDeg]};
+    }
+    return null;
+}
+function nextCameraOf(alert) {
+    const next = alert.nextCamera;
+    if (!next || alert.roadConfirmed !== true || alert.gpsHeld || alert.test || alert.calibration ||
+        !next.id || next.id === alert.id || next.id === alert.displayId ||
+        !Number.isFinite(alert.distanceM) || !Number.isFinite(next.distanceM) || next.distanceM <= alert.distanceM) return null;
+    return {distanceM: Math.round(next.distanceM), type: types.includes(next.type) ? next.type : 'camera'};
 }
 function presentation(alert) {
     alert = alert || {};
     const supported = value => types.indexOf(value) >= 0;
-    const known = Array.isArray(alert.controls) ? alert.controls.filter((v,i,a) => supported(v) && a.indexOf(v) === i) : [];
-    const controls = known.length ? known.slice(0,3) : [supported(alert.type) ? alert.type : 'camera'];
+    const controlOrder = ['redlight', 'belt', 'stopline', 'pedestrian', 'phone', 'lane', 'average', 'speed', 'signs_marking', 'road_position', 'camera'];
+    const known = Array.isArray(alert.controls) ? controlOrder.filter(type => alert.controls.includes(type)) : [];
+    const controls = known.length ? known.slice(0, 3) : [supported(alert.type) ? alert.type : 'camera'];
     const validLimit = value => Number.isInteger(value) && value > 0 && value <= 300;
     const roadLimit = alert.roadConfirmed === true && validLimit(alert.limitKmh) ? Math.round(alert.limitKmh) : null;
-    const selected = alert.displayLimit || require('./display-limit').select(alert);
+    const selected = alert.displayLimit || selectLimit(alert);
     const limit = selected.value, limitScope = selected.scope;
     const rawSpeed = Number.isFinite(alert.speedKmh) && alert.speedKmh >= 0 && alert.speedKmh <= 400 ? alert.speedKmh : null;
     const speed = rawSpeed === null ? null : Math.round(rawSpeed), warning = alert.speedWarning || {};
@@ -38,27 +65,27 @@ function presentation(alert) {
     const distanceStale = alert.gpsHeld === true;
     const distance = Number.isFinite(alert.displayDistanceM) && alert.displayDistanceM >= 0 ? alert.displayDistanceM : alert.distanceM;
     return { controls, extraControls: Math.max(0, known.length - controls.length), limit, limitScope, speed,
-        speedText:speed===null?'—':hiddenBoundary===null?String(speed):'>'+hiddenBoundary, direction, captureClass: direction,
+        speedText:speed===null?'—':hiddenBoundary===null?String(speed):'>'+hiddenBoundary, direction, captureClass: direction, orientation: orientationOf(alert), nextCamera: nextCameraOf(alert),
         distance: !distanceStale && Number.isFinite(distance) && distance >= 0 ? Math.round(distance) : null, distanceStale,
         mode: alert.positionKind === 'intersection' ? 'Ориентир' : alert.roadConfirmed === true ? (alert.controlScope === 'enforcement-location' ? 'Рубеж' : 'По дороге') : 'Рядом',
         mappedApproach: alert.mappedApproach === true && alert.gpsHeld !== true,
         test: alert.test === true, calibration: alert.calibration === true, decoy: !!(alert.decoyReport && alert.decoyReport.state === 'reported'),
         overspeed, flashActive:overspeed&&warning.flashActive===true, flashPhase:overspeed&&warning.flashActive===true&&warning.flashPhase===true };
 }
-function card(alert, target, profile) {
+function distanceText(distance) {
+    if (distance === null) return '—';
+    return distance >= 1000 ? (distance / 1000).toFixed(1).replace('.', ',') + ' км' : distance + ' м';
+}
+function card(alert, _target, profile) {
     alert = alert || {};
     const model=presentation(alert), px=Buffer.alloc(width*height*4);
-    const cluster = target === 'map';
-    const white = cluster ? [247,248,250] : [244,247,250];
-    const amber = cluster ? [255,202,147] : [255,190,94];
-    const muted = cluster ? [211,194,178] : [184,194,204];
-    const ink = cluster ? [25,22,19] : [12,17,24];
-    const red = [255,90,88], opticsInk = cluster ? amber : [128,220,209];
+    const white = [244, 247, 250], amber = [255, 190, 94], muted = [184, 194, 204];
+    const ink = [12, 17, 24], red = [255, 90, 88], opticsInk = [128, 220, 209], edgeInk = [60, 77, 86];
     let compactCapture = false;
     function put(x,y,color,alpha) {
         if (compactCapture) {
-            x = 184 + (x - 198) * .78;
-            y = 39 + (y - 4) * .58;
+            x = 189 + (x - 198) * .82;
+            y = 32 + (y - 4) * .59;
         }
         x=Math.round(x);y=Math.round(y);if(x<0||x>=width||y<0||y>=height||alpha<=0)return;
         const off=(y*width+x)*4,a=alpha/255,b=px[off+3]/255,out=a+b*(1-a);
@@ -171,65 +198,42 @@ function card(alert, target, profile) {
         while (value.length && measure(value + '...', 18) > maxWidth) value = value.slice(0, -1);
         return value + '...';
     }
-    function drawCluster(content) {
-        const edgeInk = [88,69,56], radius = 12;
-        for (let y = 0; y < height; y++) {
-            const edge = Math.max(radius - Math.min(y, height - 1 - y), 0);
-            const inset = Math.round(radius - Math.sqrt(radius * radius - edge * edge));
-            const boundary = y === 0 || y === height - 1;
-            rect(inset + 1, y, width - inset * 2 - 2, 1, boundary ? edgeInk : ink, 240);
-            put(inset, y, edgeInk, 240);
-            put(width - 1 - inset, y, edgeInk, 240);
-        }
-
-        const mode = model.calibration ? 'КАЛИБР.' : model.test ? 'ТЕСТ' :
-            model.distanceStale ? 'Нет GPS' : model.decoy ? 'Муляж' : model.mode;
-        const showMode = content.status || model.test || model.calibration;
-        if (content.types) {
-            const count = model.controls.length - 1 + model.extraControls;
-            const more = count ? '+' + count : '';
-            const titleWidth = (showMode ? 172 : 273) - (more ? measure(more, 18) + 7 : 0);
-            const title = bounded(clusterTitles[model.controls[0]], titleWidth);
-            cameraBody(14, 16, amber);
-            text(title, 32, 26, 18, amber);
-            if (more) text(more, 39 + measure(title, 18), 26, 18, amber);
-        }
-        if (showMode) rightAligned(mode, 306, 26, 18, model.test || model.calibration || model.distanceStale || model.decoy ? amber : muted);
-        if (content.types || showMode) rect(14, 34, 292, 1, edgeInk);
-
-        if (content.distance) {
-            const km = model.distance !== null && model.distance >= 1000;
-            const value = model.distance === null ? '—' : km ? (model.distance / 1000).toFixed(1).replace('.', ',') : String(model.distance);
-            const unit = model.distance === null ? '' : km ? 'км' : 'м';
-            const room = 112 - (unit ? measure(unit, 18) + 5 : 0);
-            const size = measure(value, 32) <= room ? 32 : 24;
-            text(value, 14, 72, size, white, room);
-            if (unit) text(unit, 19 + Math.min(measure(value, size), room), 72, 18, muted);
-        }
-        if (content.limit) {
-            const sources = { posted:'знак', map:'карта', speedcam:'база', camera:'база', conflict:'спор' };
-            const source = sources[model.limitScope];
-            circle(151, 61, 20, model.limitScope === 'road' ? red : source ? amber : muted);
-            circle(151, 61, 16, [255,245,233]);
-            centered(model.limit === null ? '—' : model.limit, 151, 68, 18, ink);
-            if (source) centered(source, 151, 93, 18, amber);
-        }
-        if (content.direction) {
-            // Keep the verified optical graphic inside the lower row.
+    function arrow(x, y, degrees, color) {
+        const angle = degrees * Math.PI / 180;
+        const horizontal = Math.sin(angle), vertical = -Math.cos(angle);
+        const tipX = x + horizontal * 10, tipY = y + vertical * 10;
+        const baseX = tipX - horizontal * 7, baseY = tipY - vertical * 7;
+        line(x - horizontal * 9, y - vertical * 9, tipX, tipY, color, 2);
+        line(tipX, tipY, baseX - vertical * 4, baseY + horizontal * 4, color, 2);
+        line(tipX, tipY, baseX + vertical * 4, baseY - horizontal * 4, color, 2);
+    }
+    function drawDirection() {
+        let label = {front: 'В лоб', rear: 'В спину', both: 'Обе стороны'}[model.direction];
+        const orientation = model.orientation;
+        if (label) {
             compactCapture = true;
             drawCapture(model.direction);
             compactCapture = false;
-            const direction = { front:'В лоб', rear:'В спину', both:'Обе стороны',
-                unknown:model.mappedApproach ? 'Подход' : 'Сторона —' }[model.direction];
-            rightAligned(direction, 306, 92, 18, model.direction === 'unknown' ? muted : amber);
+        } else if (orientation && orientation.kind === 'traffic') {
+            if (orientation.side !== 'front') arrow(196, 50, 0, opticsInk);
+            if (orientation.side !== 'rear') arrow(213, 50, 180, opticsInk);
+            label = {both: 'Оба потока', rear: 'Попутный', front: 'Встречный'}[orientation.side];
+        } else if (orientation && orientation.bearingsDeg.length) {
+            const bearings = orientation.bearingsDeg;
+            bearings.slice(0, 2).forEach((value, i) => arrow(bearings.length === 1 ? 206 : 194 + i * 22, 52, value, opticsInk));
+            const cardinal = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'];
+            const compass = bearings.length === 1 ? ' ' + cardinal[Math.round(bearings[0] / 45) % 8] :
+                bearings.length > 2 ? ' +' + (bearings.length - 2) : '';
+            label = {lens: 'Объектив', flow: 'Поток', approach: 'Подход'}[orientation.kind] + compass;
+        } else {
+            compactCapture = true;
+            drawCapture('unknown');
+            compactCapture = false;
+            label = model.mappedApproach ? 'По дороге' : 'Сторона н/д';
         }
-        if (content.speed) {
-            const emphasized = model.overspeed && (!model.flashActive || model.flashPhase);
-            const size = measure(model.speedText, 32) <= 82 ? 32 : 24;
-            rightAligned(model.speedText, 306, 63, size, emphasized ? red : white);
-            rightAligned('км/ч', 306, 77, 18, muted);
-        }
+        rightAligned(bounded(label, 122), 305, 92, 18, model.direction !== 'unknown' || orientation ? opticsInk : muted);
     }
+
     function calibrationOutline() {
         // Mark only this card's boundary. It cannot obscure the whole panel.
         outline(0,0,width,height,amber);
@@ -238,56 +242,49 @@ function card(alert, target, profile) {
 
     const content = composition.normalizeProfile(profile);
     if (!composition.hasContent(content) && !model.test && !model.calibration) return px;
-    if (cluster) {
-        drawCluster(content);
-        if (model.calibration) calibrationOutline();
-        return px;
+    // The same layout goes to both targets; opacity, brightness and placement are driver profiles.
+    const radius = 9;
+    for (let y = 0; y < height; y++) {
+        const corner = Math.max(radius - Math.min(y, height - 1 - y), 0);
+        const inset = Math.round(radius - Math.sqrt(radius * radius - corner * corner));
+        rect(inset, y, width - inset * 2, 1, ink, 218);
     }
-
-    // HUD retains the established transparent layout.
+    const showMode = content.status || model.test || model.calibration;
+    const next = model.nextCamera;
+    const status = model.calibration ? 'КАЛИБР.' : model.test ? 'ТЕСТ' :
+        model.distanceStale ? 'Нет GPS' : model.decoy ? 'Муляж' :
+        next ? 'Далее ' + distanceText(next.distanceM) : model.mode;
+    if (content.types) {
+        const titleRoom = showMode ? 255 - measure(status, 18) : 273;
+        cameraBody(14, 14, amber);
+        text(bounded(controlTitles[model.controls[0]], titleRoom), 32, 24, 18, amber);
+    }
+    if (showMode) rightAligned(status, 305, 24, 18, model.test || model.calibration || model.distanceStale || model.decoy ? amber : muted);
+    if (content.types || showMode) rect(14, 30, 291, 1, edgeInk);
     if (content.limit) {
-        const labelledLimit = ['posted','map','speedcam','camera','conflict'].includes(model.limitScope);
-        const signColor = model.limitScope === 'road' ? red : labelledLimit ? amber : muted;
-        circle(39, 36, 26, signColor);
-        circle(39, 36, 21, white);
-        centered(model.limit === null ? '—' : model.limit, 39, 44, 24, ink);
-        centered('Лимит', 39, labelledLimit ? 78 : 85, 18, muted);
-        if (labelledLimit) centered(model.limitScope === 'map' ? 'карта' : model.limitScope === 'posted' ? 'знак' : model.limitScope === 'conflict' ? 'спор' : 'база', 39, 94, 18, amber);
-    }
-
-    const hasMiddleColumn = content.status || content.distance || content.types;
-    if (content.limit && (hasMiddleColumn || content.direction || content.speed)) rect(73, 9, 1, 78, [60,77,86]);
-    if (hasMiddleColumn && (content.direction || content.speed)) rect(190, 9, 1, 78, [60,77,86]);
-    if (content.status) {
-        const heading = model.distanceStale ? 'Нет GPS' : model.decoy ? 'Муляж' : model.mode === 'По дороге' ? 'Камера' : model.mode;
-        text(heading, 82, 23, 18, model.distanceStale || model.decoy ? amber : opticsInk, 105);
+        const sources = {posted: 'Знак', map: 'Карта', speedcam: 'База', camera: 'База', conflict: 'Спор'};
+        const source = sources[model.limitScope];
+        if (model.limit !== null) {
+            circle(42, 55, 18, model.limitScope === 'road' || model.limitScope === 'posted' ? red : amber);
+            circle(42, 55, 14, white);
+            centered(model.limit, 42, 62, 18, ink);
+        } else centered('н/д', 42, 62, 18, muted);
+        centered(source || 'Лимит', 42, 92, 18, source ? amber : muted);
     }
     if (content.distance) {
-        const kilometers = model.distance !== null && model.distance >= 1000;
-        const distanceText = model.distance === null ? '—' : kilometers ? (model.distance / 1000).toFixed(1).replace('.', ',') : String(model.distance);
-        const distanceUnits = kilometers ? 'км' : 'м';
-        const distanceSize = measure(distanceText, 32) + measure(distanceUnits, 18) + 5 <= 107 ? 32 : 24;
-        const roomForDistance = 107 - 5 - measure(distanceUnits, 18);
-        text(distanceText, 82, 63, distanceSize, white, roomForDistance);
-        text(distanceUnits, 87 + Math.min(measure(distanceText, distanceSize), roomForDistance), 63, 18, muted);
+        const value = distanceText(model.distance);
+        text(value, 80, 60, measure(value, 24) <= 100 ? 24 : 18, white, 100);
     }
     if (content.types) {
-        model.controls.forEach((type, index) => icon(type, 81 + index * 25, 71));
-        if (model.extraControls) text('+' + model.extraControls, 155, 89, 18, amber, 35);
+        model.controls.forEach((type, index) => icon(type, 80 + index * 23, 71));
+        if (model.extraControls) text('+' + model.extraControls, 150, 88, 18, amber, 38);
     }
-    if (content.direction) drawCapture(model.direction);
+    if (content.direction) drawDirection();
     if (content.speed) {
-        const speedSize = measure(model.speedText, 32) <= 65 ? 32 : 24;
-        const speedColor = model.overspeed && (!model.flashActive || model.flashPhase) ? red : white;
-        rightAligned(model.speedText, 308, 55, speedSize, speedColor);
-        rightAligned('км/ч', 308, 73, 18, muted);
-    }
-    if (content.direction) {
-        const directionLabel = { front: 'В лоб', rear: 'В спину', both: 'Обе стороны', unknown: model.mappedApproach ? 'Подход' : 'Неизвестно' }[model.direction];
-        rightAligned(directionLabel, 313, 94, 18, model.direction === 'unknown' ? muted : opticsInk);
-    }
-    if (model.test || model.calibration) {
-        rightAligned(model.calibration ? 'КАЛИБР.' : 'ТЕСТ', 308, 22, 18, amber);
+        const emphasized = model.overspeed && (!model.flashActive || model.flashPhase);
+        const size = measure(model.speedText, 32) <= 78 ? 32 : 24;
+        rightAligned(model.speedText, 305, 60, size, emphasized ? red : white);
+        rightAligned('км/ч', 305, 76, 18, muted);
     }
     if (model.calibration) calibrationOutline();
     return px;

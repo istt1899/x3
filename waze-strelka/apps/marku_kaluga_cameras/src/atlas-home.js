@@ -75,15 +75,12 @@ function drawHome(c, v, focus) {
     c.fillRect(0, 0, 1600, 520, p.bg);
     c.line(x + 33, 68, 1565, 68, 1, p.line);
     label(c, 'Поездка', x + 44, 49, 37, p.text, true);
-    c.hero(x, 69, 651, 451);
-
-    const hasDistance = v.active && Number.isFinite(v.distance);
-    const phase = scene.phases[v.phase] || 'Поездка';
-    label(c, hasDistance ? 'До камеры' : 'Камеры', x + 44, 150, 46, p.text, true, 560);
-    if (hasDistance) scene.centralDistance(c, v, x + 44, 258, 86, 565, p.ink);
-    else label(c, phase, x + 44, 258, 44, p.ink, true, 565);
-    if (v.active) label(c, scene.faces[v.side], x + 49, 311, 25, p.text);
-    if (v.nextCamera) label(c, v.nextCamera, x + 49, 365, 25, p.dim, false, 555);
+    if (v.active) scene.hero(c, v, x + 23, 91, 603, 296);
+    else {
+        c.hero(x, 69, 651, 451);
+        label(c, 'Камеры', x + 44, 150, 46, p.text, true, 560);
+        label(c, scene.phases[v.phase] || 'Поездка', x + 44, 258, 44, p.ink, true, 565);
+    }
     drawButton(c, editButton, focus);
 
     const statuses = [
@@ -105,24 +102,27 @@ function drawHome(c, v, focus) {
     drawButton(c, exitButton, focus);
 }
 
-function drawSummary(c, v) {
+function drawSummary(c, v, title) {
     const p = colors;
     c.fillRect(0, 0, 1600, 240, p.panel);
     if (!v) return;
-    label(c, scene.phases[v.phase] || 'Поездка', 28, 54, 40, p.text, true, 490);
-    label(c, v.street || v.region || 'Маяк', 28, 101, 28, p.dim, false, 490);
-    label(c, v.active ? scene.faces[v.side] : v.text.tripCameraStatus, 28, 170, 29, p.text, false, 485);
-    if (v.nextCamera) label(c, v.nextCamera, 28, 194, 20, p.dim, false, 485);
+    label(c, title || scene.phases[v.phase] || 'Поездка', 28, 54, 40, p.text, true, 490);
+    label(c, v.active ? v.typeLabel : v.street || v.region || 'Маяк', 28, 103, 26, p.dim, v.active, 490);
+    if (v.active) scene.drawDirection(c, v, 28, 151, 482, 23);
+    else label(c, v.text.tripCameraStatus, 28, 170, 27, p.text, false, 485);
+    if (v.nextCamera) label(c, v.nextCamera, 28, 186, 20, scene.alertColors.dim, false, 485);
+    const unknownLimit = v.limitScope === 'conflict' ? 'Расхождение' : 'Нет данных';
     const metrics = [
         ['До камеры', scene.distance(v.distance)],
-        ['Лимит', v.limit === null ? '—' : v.limit + ' км/ч'],
+        ['Лимит', v.limit === null ? v.active ? unknownLimit : '—' : v.limit + ' км/ч'],
         ['Скорость', v.speed === null ? '—' : v.speed + ' км/ч']
     ];
     metrics.forEach(([title, value], i) => {
         const x = [540, 897, 1265][i];
         c.line(x - 22, 25, x - 22, 187, 1, p.line);
         label(c, title, x, 58, 29, p.dim, false, 300);
-        label(c, value, x, 139, 56 * v.centralScale / 100, p.ink, true, 300);
+        const size = i === 1 && v.limit === null && v.active ? 37 : 56 * v.centralScale / 100;
+        label(c, value, x, 139, size, p.ink, true, 300);
     });
     if (v.active && v.limitNote) label(c, v.limitNote, 897, 177, 24, p.dim, false, 310);
     c.line(28, 198, 1570, 198, 1, p.line);

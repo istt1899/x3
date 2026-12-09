@@ -11,6 +11,7 @@ const stageView=require('../src/atlas-stage.js');
 const kit='../'+require('../mgu-app.json').tree+'/javascript/atlas-kit/';
 const {Canvas}=require(kit+'canvas');
 const layers=require('../../../native/marku-kaluga-cameras/files/camera-layers.js');
+const nativeCard=require('../../../native/marku-kaluga-cameras/files/alert-card.js');
 
 function checkClusterSample() {
     const alert=layers.layoutSample, target='map';
@@ -34,8 +35,7 @@ function checkClusterSample() {
             assert.deepStrictEqual(zlib.inflateSync(Buffer.from(ink[1],'base64')),raw);
         }
     }
-    assert.strictEqual(raw[(50*320+10)*4],25);
-    assert.strictEqual(raw[(34*320+160)*4],88);
+    assert.deepStrictEqual(raw,layers.styledPixels(alert,'hud'), 'HUD and cluster use the same alert artwork at equal settings');
 }
 function checkNextCamera() {
     const alert={id:'primary',displayId:'previous-primary',roadConfirmed:true,limitKmh:60,distanceM:182};
@@ -88,13 +88,87 @@ function checkNextCamera() {
         for (const lines of [homeLines,detailLines]) {
             assert.strictEqual(lines.length,1);
             assert.strictEqual(lines[0].text,label);
-            assert.strictEqual(lines[0].color,home.colors.dim);
+            assert.strictEqual(lines[0].color,cameraScene.alertColors.dim);
             assert(lines[0].left>=home.railWidth*width/1600 && lines[0].right<900*width/1600);
             assert(lines[0].y>0 && lines[0].y<407*height/520);
         }
     }
     assert.deepStrictEqual(render('trip',homeView,1600,240,false).map(line=>line.text),[label]);
     assert.deepStrictEqual(render('trip',home.model(Object.assign({},state,{nextAlert:null})),1280,480,true),[]);
+}
+
+function checkSharedPresentation() {
+    const nextAlert={id:'next',distanceM:350,type:'stopline'};
+    const alert={id:'primary',distanceM:127,roadConfirmed:true,nextCamera:nextAlert,
+        controls:['belt','speed','speed','redlight','lane'],captureDirectionVerified:true,captureDirection:'rear',
+        capture:{source:'osm-direction',verified:true},
+        cameraFacing:{state:'mapped',interpretation:'camera-facing',bearingsDeg:[90,270]},
+        displayLimit:{scope:'map',state:'known',value:60,source:'OpenStreetMap',values:[60]}};
+    const presentation=nativeCard.presentation(alert);
+    const state={enabled:true,alert:Object.assign({},alert,{presentation}),nextAlert};
+    const view=home.model(state);
+    const detailView=detail.model('cameraDetail',{state});
+    assert.strictEqual(view.side,'rear');
+    assert.strictEqual(view.limitNote,'OpenStreetMap');
+    assert.strictEqual(view.typeLabel,'Светофор · Ремень · Полоса  +1');
+    assert.strictEqual(cameraScene.directionLabel(view),'В спину · Объектив 90° / 270°');
+    const next='Следующая камера · 350 м · Стоп-линия';
+    assert.strictEqual(view.nextCamera,next);
+    assert.deepStrictEqual(detailView.ride.orientation,view.orientation);
+
+    function drawn(page,view,interactive) {
+        const [width,height]=interactive?[1280,480]:[1600,240];
+        const canvas=new Canvas(width,height), drawn=[];
+        const draw=canvas.text.bind(canvas);
+        canvas.text=(label,...args)=>{drawn.push(label);draw(label,...args);};
+        if(interactive)stageView.sceneAtSize(canvas,page,view,null,width,height);
+        else stageView.scene(canvas,page,view,null,false);
+        return drawn;
+    }
+    for(const [page,m] of [['trip',view],['cameraDetail',detailView]]) {
+        for(const interactive of [true,false]){
+            const labels=drawn(page,m,interactive);
+            for(const word of [view.typeLabel,'В спину','Объектив 90° / 270°','OpenStreetMap',next])assert(labels.includes(word),page+': '+word);
+            assert(!labels.includes('В лоб'));
+        }
+    }
+
+    const noEvidence=Object.assign({},alert,{displayLimit:{scope:'unknown',state:'unknown',value:null,values:[]}});
+    const withPresentation=(data,changes)=>home.model({alert:Object.assign({},data,
+        {presentation:Object.assign({},presentation,changes)}),nextAlert});
+    const unknown=withPresentation(noEvidence,{direction:'unknown',orientation:null,nextCamera:null});
+    assert.strictEqual(cameraScene.directionLabel(unknown),'Сторона не подтверждена');
+    assert.strictEqual(unknown.nextCamera,null);
+    assert(drawn('trip',unknown,true).includes('Нет данных'));
+
+    for(const [orientation,label] of [
+        [{kind:'traffic',side:'front'},'Встречный'],
+        [{kind:'traffic',side:'rear'},'Попутный'],
+        [{kind:'traffic',side:'both'},'Оба потока'],
+        [{kind:'flow',bearingsDeg:[315]},'Поток 315°'],
+        [{kind:'approach',bearingsDeg:[45]},'Подход 45°'],
+        [{kind:'lens',bearingsDeg:[90,90,-7,360]},'Объектив 90°'],
+        [{kind:'lens',bearingsDeg:['090',360]},'Сторона не подтверждена']
+    ]){
+        const ride=withPresentation(alert,{direction:'unknown',orientation});
+        assert.strictEqual(cameraScene.directionLabel(ride),label);
+        assert.strictEqual(ride.side,'unknown');
+    }
+    for(const nextCamera of [{distanceM:350,type:'stopline'},{distanceM:'350',type:'stopline'}]){
+        const bad=home.model({alert:Object.assign({},alert,{presentation:Object.assign({},presentation,{nextCamera})}),
+            nextAlert:Object.assign({},nextAlert,{id:alert.displayId || alert.id})});
+        assert.strictEqual(bad.nextCamera,null);
+    }
+    const held=withPresentation(Object.assign({},alert,{gpsHeld:true}),{direction:'unknown',orientation:{kind:'approach',bearingsDeg:[45]}});
+    assert.strictEqual(held.distance,null);
+    assert.strictEqual(held.nextCamera,null);
+    assert.strictEqual(held.orientation,null);
+    const old=home.model({alert:Object.assign({},alert,{captureDirectionVerified:false}),nextAlert});
+    assert.strictEqual(cameraScene.directionLabel(old),'Объектив 90° / 270°');
+    const lines=[];
+    cameraScene.drawDirection({scaleX:1,textWidth:()=>10,text:()=>{},line:(...args)=>lines.push(args)},
+        withPresentation(alert,{direction:'unknown',orientation:{kind:'flow',bearingsDeg:[90]}}),10,20,500,24);
+    assert(lines[0][2]>lines[0][0]&&Math.abs(lines[0][3]-lines[0][1])<1e-8,'90° flow arrow points right');
 }
 
 class CameraDisplay extends EventEmitter {
@@ -227,6 +301,7 @@ function checkOutputCardGeometry() {
 async function main(){
     checkClusterSample();
     checkNextCamera();
+    checkSharedPresentation();
     checkOutputCardGeometry();
     await checkOutputInput();
     const h=harness.create(), app=h.app, stage=app._atlasStage;

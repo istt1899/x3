@@ -74,8 +74,10 @@ async function main(){
  var pair=await connect(restarted.endpoint), lead;
  restarted.step(-60);lead=restarted.step(-40);
  assert.strictEqual(lead.id,record.id);
- assert.strictEqual(lastOutput.id,record.id,'Instrument/HUD renderer receives only the primary alert');
- assert.strictEqual(Object.prototype.hasOwnProperty.call(lastOutput,'nextAlert'),false);
+ assert.strictEqual(lastOutput.id,record.id,'Instrument and HUD keep the lead camera as primary');
+ assert.strictEqual(lastOutput.nextCamera.id,'next-camera');
+ assert.strictEqual(lastOutput.presentation.nextCamera.distanceM,55);
+ assert.strictEqual(Object.prototype.hasOwnProperty.call(lastOutput.nextCamera,'limitKmh'),false);
  await until(function(){return pair.replies.some(function(row){
   return row.state&&row.state.alert&&row.state.alert.id===record.id&&row.state.nextAlert&&
    row.state.nextAlert.id==='next-camera'&&Math.round(row.state.nextAlert.distanceM)===55&&
@@ -84,6 +86,7 @@ async function main(){
  [-20,0,5].forEach(function(x){assert.strictEqual(restarted.step(x).id,record.id);});
  assert.strictEqual(restarted.step(10).id,'next-camera');
  assert.strictEqual(lastOutput.id,'next-camera');
+ assert.strictEqual(lastOutput.presentation.nextCamera,null);
  await until(function(){return pair.replies.some(function(row){
   return row.state&&row.state.alert&&row.state.alert.id==='next-camera'&&row.state.nextAlert===null;
  });});

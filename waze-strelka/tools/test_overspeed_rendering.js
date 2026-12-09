@@ -8,14 +8,18 @@ const now = Date.UTC(2026, 10, 8, 12);
 const alert = { id: 'render-warning', roadConfirmed: true, limitKmh: 60, distanceM: 70, controls: ['speed', 'redlight'] };
 const known = Object.assign({}, alert, { limitKmh: 40, distanceM: 180, speedKmh: 35 });
 const geometry = {
-    hud: { limit:{x:8,y:5,w:64,h:90}, distance:{x:79,y:38,w:143,h:28}, speed:{x:231,y:29,w:82,h:28},
-        header:{x:106,y:4,w:115,h:24}, testLabel:{x:229,y:2,w:82,h:24}, sign:[39,12],
-        vehicle:[210,21], nose:[214,19], tail:[214,60], frontCamera:[233,5], rearCamera:[233,70], unknown:[230,27],
-        bright:[244,247,250,255], accent:[128,220,209,255], dim:[184,194,204,255], caution:[255,190,94,255] },
-    map: { limit:{x:130,y:39,w:44,h:56}, distance:{x:13,y:46,w:112,h:28}, speed:{x:223,y:37,w:88,h:30},
-        header:{x:205,y:8,w:106,h:23}, testLabel:{x:215,y:8,w:96,h:23}, sign:[151,42],
-        vehicle:[193,49], nose:[196,48], tail:[196,71], frontCamera:[211,40], rearCamera:[211,77], unknown:[209,52],
-        bright:[247,248,250,255], accent:[255,202,147,255], dim:[211,194,178,255], caution:[255,202,147,255] }
+    limit: {x: 14, y: 33, w: 54, h: 63},
+    distance: {x: 78, y: 33, w: 103, h: 29},
+    speed: {x: 227, y: 33, w: 81, h: 29},
+    header: {x: 198, y: 5, w: 109, h: 25},
+    sign: [42, 37],
+    vehicle: [199, 43],
+    nose: [202, 41],
+    tail: [202, 65],
+    frontCamera: [218, 33],
+    rearCamera: [218, 71],
+    bright: [244, 247, 250, 255],
+    accent: [128, 220, 209, 255]
 };
 
 function facingAlert(bearings, course) {
@@ -67,21 +71,29 @@ assert.strictEqual(card.presentation(postedOnly).limitScope, 'posted');
 assert.strictEqual(card.presentation(postedOnly).overspeed, false);
 assert.strictEqual(card.presentation(Object.assign({}, postedOnly, { limitKmh: 50 })).limitScope, "conflict");
 
-const front = facingAlert([270], 90), rear = facingAlert([270], 270), both = facingAlert([90, 270], 90);
-const cross = facingAlert([0], 90);
-const flowEstimate = { side: 'unknown', facingDeg: 270, flowDeg: 90, source: 'osm-relation', verified: false };
-const inferred = Object.assign({}, known, { capture: flowEstimate, captureClass: capture.classify(flowEstimate, 90) });
-assert.strictEqual(inferred.captureClass, 'front', 'Guidance may infer a direction from the monitored traffic');
-assert.strictEqual(card.presentation(inferred).direction, 'unknown', 'A flow estimate cannot draw a confirmed optical direction');
-assert.strictEqual(card.presentation(Object.assign({}, known, { captureClass: 'rear' })).direction, 'unknown');
-assert.strictEqual(card.presentation(cross).direction, 'unknown');
-const intrinsic = { side: 'rear', facingDeg: null, flowDeg: null, source: 'gibdd-text', verified: true };
-assert.strictEqual(card.presentation(Object.assign({}, known, {
-    capture: intrinsic, captureClass: capture.classify(intrinsic, 90)
-})).direction, 'rear', 'An explicitly recorded photographed side requires no invented facing angle');
+const sideAlert = direction => Object.assign({}, known, {captureDirection: direction, captureDirectionVerified: true});
+const lens = facingAlert([270], 90);
+const bothLenses = facingAlert([90, 270], 90);
+const flowEstimate = {side: 'unknown', facingDeg: 270, flowDeg: 90, source: 'osm-relation', verified: false};
+const inferred = Object.assign({}, known, {capture: flowEstimate, captureClass: capture.classify(flowEstimate, 90)});
+assert.strictEqual(inferred.captureClass, 'front');
+assert.strictEqual(card.presentation(inferred).direction, 'unknown');
+assert.deepStrictEqual(card.presentation(inferred).orientation, {kind: 'flow', bearingsDeg: [90]});
+assert.strictEqual(card.presentation(lens).direction, 'unknown');
+assert.deepStrictEqual(card.presentation(lens).orientation, {kind: 'lens', bearingsDeg: [270]});
+assert.deepStrictEqual(card.presentation(bothLenses).orientation.bearingsDeg, [90, 270]);
+assert.strictEqual(card.presentation(Object.assign({}, known, {captureClass: 'rear'})).direction, 'unknown');
+const official = Object.assign({}, known, {controlScope: 'enforcement-location',
+    capture: {side: 'both', source: 'gibdd-text', verified: true}, captureClass: 'both'});
+assert.strictEqual(card.presentation(official).direction, 'unknown');
+assert.deepStrictEqual(card.presentation(official).orientation, {kind: 'traffic', side: 'both', bearingsDeg: []});
+const next = {id: 'next', distanceM: 240, type: 'belt'};
+assert.deepStrictEqual(card.presentation(Object.assign({}, known, {nextCamera: next})).nextCamera, {distanceM: 240, type: 'belt'});
+assert.strictEqual(card.presentation(Object.assign({}, known, {nextCamera: next, gpsHeld: true})).nextCamera, null);
+assert.strictEqual(card.presentation(Object.assign({}, known, {nextCamera: next, roadConfirmed: false})).nextCamera, null);
 
 for (const target of ['map', 'hud']) {
-    const g = geometry[target], {limit,distance,speed,header,testLabel} = g;
+    const g = geometry, {limit,distance,speed,header} = g;
     const draw = value => card.card(value, target);
     const on = draw(a), off = draw(b);
     assert.strictEqual(on.length, 320 * 96 * 4);
@@ -100,8 +112,8 @@ for (const target of ['map', 'hud']) {
 
     const neutral = draw(known);
     for (const [input, side, nose, tail] of [
-        [front, 'front', true, false], [rear, 'rear', false, true],
-        [both, 'both', true, true], [inferred, 'unknown', false, false]
+        [sideAlert('front'), 'front', true, false], [sideAlert('rear'), 'rear', false, true],
+        [sideAlert('both'), 'both', true, true], [known, 'unknown', false, false]
     ]) {
         assert.strictEqual(card.presentation(input).direction, side);
         const picture = draw(input);
@@ -112,14 +124,20 @@ for (const target of ['map', 'hud']) {
         assert.deepStrictEqual(pixel(picture,...g.rearCamera), tail ? g.accent : pixel(neutral,...g.rearCamera), 'Rear arrow starts at its camera');
         assert(crop(picture, limit).equals(crop(neutral, limit)), 'Changing the lens leaves the approach limit intact');
     }
-    assert(draw(cross).equals(neutral) && draw(inferred).equals(neutral), 'Missing and unverified optics share a neutral graphic');
-    assert.deepStrictEqual(pixel(neutral,...g.unknown), g.dim, 'Unknown shows a neutral camera beside the vehicle');
+    assert(!draw(lens).equals(neutral) && !draw(inferred).equals(neutral), 'Evidence draws distinct compass arrows without bumper claims');
+    assert(!draw(official).equals(neutral), 'An official flow designation draws traffic arrows');
+    const withNext = draw(Object.assign({}, known, {nextCamera: next}));
+    assert(!crop(withNext, header).equals(crop(neutral, header)), 'Next site changes the header');
+    assert(crop(withNext, limit).equals(crop(neutral, limit)), 'Next site does not affect the current limit');
+    assert(draw(Object.assign({}, known, {controls: ['belt']})).equals(draw(Object.assign({}, known, {
+        controls: ['belt'], seatbelt: 'unbuckled', opticsFrame: 3
+    }))), 'Unsupported belt telemetry cannot trigger any flash');
 
     const approaching = draw(known), stopped = draw(stop), waiting = draw(held);
-    assert.deepStrictEqual(pixel(approaching, 10, 50), target === 'map' ? [25,22,19,240] : [0,0,0,0], 'The Mayak cluster surface is warm and HUD stays transparent');
-    assert.deepStrictEqual(pixel(approaching,...g.sign), [255,90,88,255], 'Confirmed number has a red sign');
-    assert.deepStrictEqual(pixel(draw(referenceOnly),...g.sign), g.dim, 'Unknown limit keeps a neutral sign');
-    assert.deepStrictEqual(pixel(draw(postedOnly),...g.sign), g.caution, 'Qualified posted sign is visibly distinct');
+    assert.deepStrictEqual(pixel(approaching, 10, 50), [12, 17, 24, 218]);
+    assert.deepStrictEqual(pixel(approaching, ...g.sign), [255, 90, 88, 255], 'Confirmed number has a red sign');
+    assert.deepStrictEqual(pixel(draw(referenceOnly), ...g.sign), [12, 17, 24, 218], 'Unknown limit has no numeric sign');
+    assert.deepStrictEqual(pixel(draw(postedOnly), ...g.sign), [255, 90, 88, 255], 'Verified posted sign has a red border');
     assert(crop(approaching, limit).equals(crop(stopped, limit)));
     assert(crop(stopped, limit).equals(crop(waiting, limit)), 'GPS hold keeps the current sign and camera card');
     assert(crop(draw(unknownLimit), limit).equals(crop(draw(referenceOnly), limit)), 'Database-only values cannot occupy the sign');
@@ -128,7 +146,7 @@ for (const target of ['map', 'hud']) {
     assert(!crop(waiting, header).equals(crop(stopped, header)), 'GPS hold marks the header');
     assert(!crop(approaching, speed).equals(crop(stopped, speed)), 'Fresh stationary speed is drawn as zero');
     const tested = draw(Object.assign({}, stop, { test: true }));
-    assert(!crop(tested, testLabel).equals(crop(stopped, testLabel)), 'Stationary test carries a visible label');
+    assert(!crop(tested, header).equals(crop(stopped, header)), 'Stationary test carries a visible label');
     assert(crop(tested, limit).equals(crop(stopped, limit)) && crop(tested, distance).equals(crop(stopped, distance)) && crop(tested, speed).equals(crop(stopped, speed)), 'Test label never covers the three numeric slots');
 }
 const staticA = sample(81, now, { visualFlash: false });
@@ -144,9 +162,7 @@ const badReference = Object.assign({}, a, { roadConfirmed: false, limitKmh: null
 assert.strictEqual(card.presentation(badReference).overspeed, false);
 assert.strictEqual(card.presentation(badReference).flashActive, false);
 const hudSample = require('../native/marku-kaluga-cameras/files/camera-layers').layoutSample;
-const hudHash = require('crypto').createHash('sha256')
-    .update(card.card(hudSample,'hud'))
-    .update(card.card(Object.assign({},hudSample,{test:true,calibration:true,overspeed:true,speedKmh:70}),'hud'))
-    .digest('hex');
-assert.strictEqual(hudHash,'ab128914c4814271cb887c5e6907013f4ef919aea3615352d2509e81e2d04452','Existing HUD samples are byte-for-byte stable');
-console.log('PASS Mayak cluster and original HUD pixels: verified optics, supported limit, GPS hold, marked test and speed-only flash');
+for (const input of [hudSample, unknownLimit, lens, official, a, held, {test:true,calibration:true}]) {
+    assert(card.card(input, 'hud').equals(card.card(input, 'map')), 'Both outputs use the same raster before independent profile styling');
+}
+console.log('PASS unified camera raster, separate flow and optics, evidence-scoped limit, next site and speed-only flash');

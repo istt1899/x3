@@ -1,7 +1,7 @@
 {
   "build": "node ../../tools/build.js",
   "requires": {
-    "marku-kaluga-cameras": "0.13.10",
+    "marku-kaluga-cameras": "0.13.19",
     "mgu-deploy": "0.7.11",
     "cluster-render": "0.8.24"
   },

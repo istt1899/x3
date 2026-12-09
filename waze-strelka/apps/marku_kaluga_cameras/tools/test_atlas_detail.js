@@ -285,9 +285,9 @@ async function main() {
         assert(pending.lead.includes('Московская')&&pending.side.includes('Калужская'),'The active download follows its starting region');
         const cam=()=>detail.model('cameraDetail',input);
         assert.strictEqual(cam().lens,'unknown','Traffic bearing alone is not a verified capture side');
-        const sources=[['road',60,'Дорожный лимит'],['camera',40,'По базе камер'],['unknown',null,'Нет данных'],['conflict',null,'Расхождение 40 / 60']];
+        const sources=[['road',60,'Проверенный источник'],['camera',40,'Проверенный источник'],['unknown',null,''],['conflict',null,'40 / 60 км/ч']];
         for(const [scope,value,note] of sources){
-            base.alert.displayLimit={scope,value,state:value===null?scope:'known',source:'Проверенный источник',values:[40,60]};
+            base.alert.displayLimit={scope,value,state:value===null?scope:'known',source:value===null?null:'Проверенный источник',values:[40,60]};
             const view=home.model(base,'0.12.0');
             assert.strictEqual(view.limit,value);assert.strictEqual(view.limitNote,note);
             if(scope==='conflict')assert(cam().rows.some(r=>r[1].includes('40 / 60')));

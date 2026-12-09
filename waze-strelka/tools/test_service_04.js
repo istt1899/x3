@@ -15,6 +15,7 @@ async function main(){let app;
    audio:{play:()=>new Promise(r=>{resolveAudio=r;})},guidance,
    display:{update:a=>{displayAlert=a;},status:()=>'ready',diagnostics:()=>({connection:'ready',map:{state:'shown',target:'shown',rendering:'verified'},hud:{state:'shown',target:'shown',rendering:'verified'}}),close:()=>{}},
    dimmer:{update:()=>{},status:()=>'off',close:()=>{}},onListening:resolve,onError:reject});});
+  fix=Object.assign({},fix,{timeMs:Date.now(),motionTimeMs:Date.now()});
   app.command({cmd:'outputs',cluster:true,hud:true});
   assert.strictEqual(app.state().gpsFix.accuracyM,19.4);assert(app.state().actions.displayTest.allowed);
   app.command({cmd:'display-test',requestId:'test-display-1'});assert(app.state().displayTest.active&&displayAlert.test);

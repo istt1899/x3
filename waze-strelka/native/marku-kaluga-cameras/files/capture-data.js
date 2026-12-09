@@ -33,21 +33,18 @@ function bearingDeg(a, b) {
 function relationFlow(record) {
     var relations = record.enforcementRelations;
     if (!Array.isArray(relations)) return null;
+    var bearings = [];
     for (var i = 0; i < relations.length; i++) {
         var members = relations[i] && relations[i].members;
         if (!Array.isArray(members)) continue;
-        var from = null, to = null, fromCount = 0;
-        for (var j = 0; j < members.length; j++) {
-            var m = members[j];
-            if (!object(m) || !object(m.position)) continue;
-            if (m.role === 'from') { from = m.position; fromCount++; }
-            else if (m.role === 'to' && to === null) to = m.position;
-        }
-        if (fromCount !== 1) continue;
-        var flow = bearingDeg(from, to);
-        if (flow !== null) return flow;
+        var from = members.filter(function(member) { return object(member) && member.role === 'from'; });
+        var to = members.filter(function(member) { return object(member) && member.role === 'to'; });
+        if (from.length !== 1 || to.length !== 1) return null;
+        var flow = bearingDeg(from[0].position, to[0].position);
+        if (flow === null) return null;
+        if (bearings.indexOf(flow) < 0) bearings.push(flow);
     }
-    return null;
+    return bearings.length === 1 ? bearings[0] : null;
 }
 
 /* ГИБДД пишет направление текстом в условиях работы: «Встречное/попутное». */

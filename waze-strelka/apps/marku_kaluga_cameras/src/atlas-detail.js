@@ -10,6 +10,7 @@ const phoneMaps = require('./atlas-phone-maps.js');
 const composition = require('./atlas-card-composition.js');
 const qr = require('./qrcodegen.js');
 const cameraScene = require('./atlas-camera-scene.js');
+const atlasHome = require('./atlas-home.js');
 
 // One non-focusable graphic per actual RHMI state. Existing controls retain their
 // widget types, guards and values; the graphic refers to actions by native name.
@@ -80,9 +81,12 @@ function model(page, input) {
         v.lens=v.ride.side;
         const destination=(context.atlasPanel||{}).cameraOutput;
         if(destination==='all') return cameraScene.editor(v,context);
-        set(face[v.lens]||'Сторона неизвестна',ride.text.tripCameraStatus,[
-            ['Дистанция',unit(ride.distance,'м')],['Лимит',trip.limitText(trip.approachLimit(ride.active?raw:null)).replace(/^Лимит[: ]+/, '')],
-            ['Камера',ride.active?ride.text.tripCameraIdentity:dash],['Подход',ride.text.tripCameraRoad],['Основание',ride.text.tripCameraEvidence.replace(/^Основание: /,'')]]);
+        const cameraRide=v.ride;
+        const limit=cameraRide.limit!==null?cameraRide.limit+' км/ч':cameraRide.limitScope==='conflict'?'Расхождение':'Нет данных';
+        set(cameraScene.directionLabel(cameraRide),cameraRide.text.tripCameraStatus,[
+            ['Дистанция',unit(cameraRide.distance,'м')],['Лимит',cameraRide.active?limit:dash],
+            ['Камера',cameraRide.active?cameraRide.typeLabel:dash],['Подход',cameraRide.text.tripCameraRoad],
+            ['Основание',cameraRide.text.tripCameraEvidence.replace(/^Основание: /,'')]]);
     }else if(page==='regions'){
         const region=context.region||trip.regionsModel(state,null,null), item=region.selected;
         const data=region.data||{};
@@ -544,6 +548,10 @@ function drawDetail(cv,page,v,focus) {
     (v.buttons||[]).forEach(b=>tile(cv,b,focus,v.sliderPreview));
 }
 function drawSummary(cv,page,v) {
+    if(page==='cameraDetail'&&v&&!v.cameraOutput){
+        atlasHome.drawSummary(cv,v.ride,v.title);
+        return;
+    }
     cv.fillRect(0,0,1600,240,P.bg);
     if(!v)return;
     const title=v.edit?v.edit.label:v.title;

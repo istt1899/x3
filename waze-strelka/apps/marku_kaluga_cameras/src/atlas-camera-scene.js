@@ -2,12 +2,21 @@
 'use strict';
 
 const trip = require('./trip_view.js');
-const cameraView = require('./view_model.js');
 const diagnostics = require('./diagnostics_view.js');
 
 const C = {bg:'#102622', panel:'#19332e', map:'#132e2b', line:'#36534c', road:'#506c63',
     text:'#f0f5ee', dim:'#b8ccc4', accent:'#86dfc0', amber:'#edb575', off:'#769085', sign:'#f5f0e2'};
 const faces = {front:'В лоб',rear:'В спину',both:'В обе стороны',unknown:'Не подтверждено'};
+const alertColors = {panel:'#0c1118', text:'#f4f7fa', dim:'#b8c2cc', accent:'#ffbe5e', orientation:'#80dcd1'};
+const controls = {
+    redlight:'Светофор', belt:'Ремень', stopline:'Стоп-линия', pedestrian:'Переход', phone:'Телефон',
+    lane:'Полоса', average:'Ср. скорость', speed:'Скорость', signs_marking:'Разметка',
+    road_position:'Положение ТС', camera:'Камера'
+};
+const traffic = {front:'Встречный',rear:'Попутный',both:'Оба потока'};
+const bearingsLabel = {flow:'Поток',lens:'Объектив',approach:'Подход'};
+const has = (obj,key) => obj != null && Object.prototype.hasOwnProperty.call(obj,key);
+const bearing = value => Number.isFinite(value) && value >= 0 && value < 360;
 const screens = {center:'Центральный экран',hud:'Проекция HUD',map:'Приборная панель'};
 const phases = {waiting:'Ожидание сервиса',disabled:'Камеры выключены',gps:'Ожидание GPS',stop:'Остановка перед камерой',
     approach:'Камера впереди',nearby:'Камера рядом',passed:'Камера пройдена',idle:'Свободный путь'};
@@ -18,22 +27,85 @@ function confirmedDirection(alert) {
     const valid=v=>v==='front'||v==='rear'||v==='both';
     if(a.captureDirectionVerified===true && valid(a.captureDirection))return a.captureDirection;
     if(!capture||capture.verified!==true||!a.captureClass||a.captureClass==='cross')return 'unknown';
+    if(capture.source==='gibdd-text'||capture.source==='osm-direction'||capture.source==='osm-relation')return 'unknown';
     if(valid(capture.side))return capture.side;
-    if(a.dataRegion==='RU-MOW'&&capture.source==='osm-direction')return 'unknown';
     return Number.isFinite(capture.facingDeg)&&valid(a.captureClass)?a.captureClass:'unknown';
 }
 function point(lat,lon) {
     return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180 ? [lat,lon] : null;
 }
-function nextCameraLabel(state, alert) {
+function orientationOf(a, presentation) {
+    if (has(presentation,'orientation')) {
+        const value = presentation.orientation;
+        if (!value) return null;
+        if (value.kind === 'traffic') return has(traffic,value.side) ? value : null;
+        if (!has(bearingsLabel,value.kind) || !Array.isArray(value.bearingsDeg) ||
+            a.gpsHeld === true && value.kind === 'approach') return null;
+        const bearingsDeg = Array.from(new Set(value.bearingsDeg.filter(bearing))).slice(0,2);
+        return bearingsDeg.length ? {kind:value.kind,bearingsDeg} : null;
+    }
+    const capture = a.capture || {}, facing = a.cameraFacing || {}, speedcam = a.speedcamApproach || {};
+    if (capture.source === 'gibdd-text' && capture.verified === true && a.controlScope === 'enforcement-location' && has(traffic,capture.side)) {
+        return {kind:'traffic',side:capture.side};
+    }
+    if (a.gpsHeld !== true && speedcam.source === 'SpeedCamOnLine' &&
+        /^sco:[a-f0-9]{20}$/.test(speedcam.id) && bearing(speedcam.courseDeg)) {
+        return {kind:'flow',bearingsDeg:[speedcam.courseDeg]};
+    }
+    if (capture.source === 'osm-relation' && bearing(capture.flowDeg)) {
+        return {kind:'flow',bearingsDeg:[capture.flowDeg]};
+    }
+    if (facing.state === 'mapped' && facing.interpretation === 'camera-facing' && Array.isArray(facing.bearingsDeg)) {
+        const bearingsDeg = Array.from(new Set(facing.bearingsDeg.filter(bearing))).slice(0,2);
+        if (bearingsDeg.length) return {kind:'lens',bearingsDeg};
+    }
+    return a.gpsHeld !== true && a.roadConfirmed === true && bearing(a.approachCourseDeg) ?
+        {kind:'approach',bearingsDeg:[a.approachCourseDeg]} : null;
+}
+function orientationLabel(orientation) {
+    if (!orientation) return '';
+    if (orientation.kind === 'traffic') return traffic[orientation.side];
+    return bearingsLabel[orientation.kind] + ' ' + orientation.bearingsDeg.map(value => Math.round(value)%360+'°').join(' / ');
+}
+function directionLabel(v) {
+    const labels = [v.side === 'unknown' ? '' : faces[v.side], orientationLabel(v.orientation)].filter(Boolean);
+    return labels.join(' · ') || 'Сторона не подтверждена';
+}
+function cameraTypes(a, presentation) {
+    const present = has(presentation,'controls');
+    const order = Object.keys(controls);
+    const requested = present ? presentation.controls : a.controls;
+    const valid = Array.isArray(requested) ? (present ? Array.from(new Set(requested)).filter(key=>has(controls,key)) :
+        order.filter(key=>requested.includes(key))) : [];
+    const keys = valid.length ? valid : [!present && has(controls,a.type) ? a.type : 'camera'];
+    const extra = has(presentation,'extraControls') && Number.isSafeInteger(presentation.extraControls) ?
+        Math.max(0,Math.min(order.length-keys.length,presentation.extraControls)) : 0;
+    const types = keys.slice(0,3).map(key=>controls[key]);
+    const hidden = keys.length-types.length+extra;
+    return types.join(' · ') + (hidden ? '  +' + hidden : '');
+}
+function nextCameraLabel(state, alert, presentation, distance) {
     const next = state.nextAlert;
     if (alert.roadConfirmed !== true || alert.gpsHeld === true || alert.test || alert.calibration ||
         (state.gpsHold && state.gpsHold.active) || (state.displayTest && state.displayTest.active) ||
         typeof alert.id !== 'string' || !alert.id.trim() || !next ||
         typeof next.id !== 'string' || !next.id.trim() || next.id === alert.id || next.id === alert.displayId ||
-        !Number.isFinite(next.distanceM) || next.distanceM <= 0) return null;
+        !Number.isFinite(next.distanceM) || distance === null || next.distanceM <= distance) return null;
     const metres = Math.round(next.distanceM);
-    return Number.isSafeInteger(metres) ? 'Следующая камера · ' + metres + ' м' : null;
+    if (!Number.isSafeInteger(metres) || metres <= distance) return null;
+    const model = has(presentation,'nextCamera') ? presentation.nextCamera : next;
+    if (!model || !Number.isFinite(model.distanceM) || Math.round(model.distanceM) !== metres) return null;
+    const type = has(controls,model.type) && model.type !== 'camera' ? ' · ' + controls[model.type] : '';
+    return 'Следующая камера · ' + metres + ' м' + type;
+}
+function limitEvidence(limit) {
+    if (limit.scope === 'conflict') {
+        const values = Array.isArray(limit.values) ? limit.values.filter(value => Number.isInteger(value) && value > 0 && value <= 300) : [];
+        return values.length > 1 ? values.join(' / ')+' км/ч' : 'Источники расходятся';
+    }
+    const labels = {road:'Подтверждённый подход',posted:'Знак на подходе',map:'OpenStreetMap',
+        speedcam:'SpeedCamOnLine',camera:'База камер'};
+    return typeof limit.source === 'string' && limit.source.trim() ? limit.source.trim().slice(0,60) : labels[limit.scope] || '';
 }
 function model(state,version,centralScale) {
     const v=trip.model(state,version), s=state||{}, raw=s.atlasMap||{}, a=v.active?s.alert:{};
@@ -43,23 +115,22 @@ function model(state,version,centralScale) {
         return points.length>=2 && points.every(Boolean)?{points,current:r.current===true,name:String(r.name||'').slice(0,40)}:null;
     }).filter(Boolean):[];
     const limit=trip.approachLimit(a), prefs=s.cardLayout||{}, fields=s.cardComposition||{}, outputs=s.outputs||{};
-    const keys=Array.isArray(a.controls)&&a.controls.length?a.controls:[a.type];
-    const types=keys.map(key=>cameraView.ALERT_TYPES.find(t=>t.key===key)).filter(Boolean).map(t=>t.label);
-    const limitNote=limit.scope==='conflict'?'Расхождение '+(limit.values||[]).join(' / '):
-        ['speedcam','camera'].includes(limit.scope)?'По базе камер':limit.scope==='map'?'По карте':
-        limit.scope==='posted'?'По знаку':limit.scope==='road'?'Дорожный лимит':'Нет данных';
+    const presentation=a.presentation;
+    const side=has(presentation,'direction') ? (has(faces,presentation.direction) ? presentation.direction : 'unknown') : confirmedDirection(a);
+    const orientation=orientationOf(a,presentation);
+    const limitNote=limitEvidence(limit);
     const outputProfiles={};
     for(const target of ['hud','map']){
         const layout=prefs[target]||{}, composition=fields[target]||null;
         outputProfiles[target]={enabled:outputs[target==='map'?'cluster':'hud'],fields:composition,
             size:layout.scalePct,brightness:layout.brightnessPct,opacity:layout.opacityPct};
     }
-    return Object.assign(v,{side:confirmedDirection(a),mappedApproach:a.mappedApproach===true&&a.gpsHeld!==true,limitNote,origin:raw.origin&&point(raw.origin.lat,raw.origin.lon)||null,
+    return Object.assign(v,{side,orientation,limitNote,origin:raw.origin&&point(raw.origin.lat,raw.origin.lon)||null,
         camera:raw.camera&&point(raw.camera.lat,raw.camera.lon)||null,roads,
         heading:s.gpsFix&&Number.isFinite(s.gpsFix.headingDeg)&&s.gpsFix.headingDeg>=0&&s.gpsFix.headingDeg<360?s.gpsFix.headingDeg:null,
         street:s.street&&s.street.state==='ready'&&typeof s.street.name==='string'?s.street.name.slice(0,80):'',
         region:typeof raw.region==='string'?raw.region.slice(0,40):'',outputs:v.text.tripOutputs,
-        nextCamera:nextCameraLabel(s,a),cameraTitle:types[0]||String(a.title||'Камера').slice(0,80),types,outputProfiles,
+        nextCamera:nextCameraLabel(s,a,presentation,v.distance),typeLabel:cameraTypes(a,presentation),outputProfiles,
         centralScale:Number.isInteger(centralScale)&&centralScale>=65&&centralScale<=125?centralScale:100});
 }
 function distance(v){return v===null?'—':v>=1000?(v/1000).toFixed(1).replace('.',',')+' км':v+' м';}
@@ -71,9 +142,6 @@ function text(c,value,x,y,size,width,color,bold,align) {
         str+='…';
     }
     c.text(str,x,y,size,color,opts);
-}
-function centralDistance(c,v,x,baseline,size,width,color) {
-    text(c,distance(v.distance),x,baseline,size*v.centralScale/100,width,color,true);
 }
 function cameraIcon(c,x,y,size,fg,bg) {
     const k=size/32;
@@ -149,44 +217,73 @@ function map(c,v,x,y,w,h){
     text(c,'Север',right-20,rulerY,17,115,C.dim,false,'right');
 }
 function sign(c,value,x,y,r) {
-    c.circle(x,y,r,value===null?C.off:C.amber);
-    c.circle(x,y,r*.84,C.sign);
-    text(c,value===null?'—':value,x,y+r*.36,r*.94,r*2.3,C.bg,true,'center');
+    c.circle(x,y,r,alertColors.accent);
+    c.circle(x,y,r*.84,alertColors.panel);
+    text(c,value,x,y+r*.36,r*.94,r*1.6,alertColors.text,true,'center');
+}
+function bearingArrow(c,degrees,x,y,size,ink) {
+    const angle=degrees*Math.PI/180,dx=Math.sin(angle),dy=-Math.cos(angle),sx=c.scaleX||1;
+    const tipX=x+dx*size/sx,tipY=y+dy*size;
+    c.line(x-dx*size/sx,y-dy*size,tipX,tipY,2.4,ink);
+    for(const side of [-1,1]){
+        c.line(tipX,tipY,tipX-(dx*.72+side*dy*.46)*size/sx,tipY-(dy*.72-side*dx*.46)*size,2.4,ink);
+    }
 }
 function captureArrow(c,side,x,y,size,ink) {
-    if(side==='unknown')return;
-    c.line(x,y-size,x,y+size,2.5,ink);
-    for(const direction of (side==='both'?[-1,1]:[side==='front'?1:-1])){
-        const tip=y+direction*size;
-        c.line(x,tip,x-5,tip-6*direction,2.5,ink);c.line(x,tip,x+5,tip-6*direction,2.5,ink);
-    }
+    if(side!=='both')return bearingArrow(c,side==='front'?180:0,x,y,size,ink);
+    bearingArrow(c,0,x-3,y,size,ink);
+    bearingArrow(c,180,x+3,y,size,ink);
 }
-function hero(c,v,x,y,w,h) {
-    const k=v.centralScale/100, left=x+23, inner=w-46;
-    c.roundRect(x,y,w,h,12,C.panel);
-    const headerY=y+h*.17, phase=phases[v.phase];
-    text(c,phase,left,headerY,22,inner,C.accent,true);
-    if (v.nextCamera) {
-        const phaseWidth=c.textWidth(phase,22,{literal:true,font:'bold'});
-        const nextWidth=c.textWidth(v.nextCamera,22,{literal:true,font:'label'});
-        if (phaseWidth + nextWidth + 24 <= inner) {
-            text(c,v.nextCamera,left+inner,headerY,22,nextWidth,C.dim,false,'right');
+function drawDirection(c,v,x,y,w,size) {
+    const p=alertColors, orientation=v.orientation;
+    let at=x;
+    if(v.side!=='unknown'){
+        const label=faces[v.side];
+        captureArrow(c,v.side,at+8,y-size*.34,size*.37,p.accent);
+        at+=24;
+        const sideWidth=c.textWidth(label,size,{literal:true,font:'bold'});
+        text(c,label,at,y,size,x+w-at,p.text,true);
+        at+=sideWidth+21;
+    }
+    if(!orientation){
+        if(v.side==='unknown')text(c,directionLabel(v),at,y,size,w,p.dim);
+        return;
+    }
+    if(orientation.kind==='traffic') {
+        captureArrow(c,orientation.side,at+8,y-size*.34,size*.37,p.orientation);
+        at+=24;
+    } else {
+        for(const degrees of orientation.bearingsDeg){
+            bearingArrow(c,degrees,at+8,y-size*.34,size*.37,p.orientation);
+            at+=24;
         }
     }
-    text(c,v.active?v.cameraTitle:v.phase==='idle'?'Активных камер нет':'Предупреждения',left,y+h*.37,34*k,inner,C.text,true);
-    const metric=v.active?distance(v.distance):(v.speed===null?'—':v.speed)+' км/ч';
-    text(c,metric,left,y+h*.65,Math.min(66,h*.22)*k,inner,C.text,true);
-    if(v.active){
-        const r=Math.min(26,h*.11)*k,cy=y+h*.83;
-        sign(c,v.limit,left+r,cy,r);
-        let dirX=left+2*r+18;
-        const dir=v.side==='unknown'?(v.mappedApproach?'Подход по карте':'Сторона не подтверждена'):faces[v.side];
-        if(v.side!=='unknown'){captureArrow(c,v.side,dirX+5,cy-4,10*k,C.accent);dirX+=22;}
-        text(c,dir,dirX,cy+4,23*k,inner-(dirX-left),C.text,true);
-        text(c,v.limitNote,dirX,cy+25,16,inner-(dirX-left),v.limitScope==='conflict'?C.amber:C.dim);
-    }else{
-        text(c,v.text.tripCameraStatus,left,y+h*.86,21,inner,C.dim);
+    text(c,orientationLabel(orientation),at,y,size,x+w-at,p.orientation,true);
+}
+function hero(c,v,x,y,w,h) {
+    const p=alertColors, k=v.centralScale/100, left=x+23, inner=w-46;
+    c.roundRect(x,y,w,h,12,p.panel);
+    text(c,phases[v.phase],left,y+h*.16,24,inner,p.dim,true);
+    if(!v.active){
+        text(c,v.phase==='idle'?'Активных камер нет':'Предупреждения',left,y+h*.36,34*k,inner,p.text,true);
+        text(c,(v.speed===null?'—':v.speed)+' км/ч',left,y+h*.65,57*k,inner,p.text,true);
+        text(c,v.text.tripCameraStatus,left,y+h*.86,21,inner,p.dim);
+        return;
     }
+    text(c,v.typeLabel,left,y+h*.32,26,inner,p.text,true);
+    const limitX=x+w-238, limitW=x+w-22-limitX;
+    text(c,distance(v.distance),left,y+h*.60,Math.min(66,h*.23)*k,limitX-left-16,p.accent,true);
+    text(c,'Лимит',limitX,y+h*.42,18,limitW,p.dim);
+    if(v.limit===null){
+        text(c,v.limitScope==='conflict'?'Расхождение':'Нет данных',limitX,y+h*.60,27,limitW,p.text,true);
+    }else{
+        const r=Math.min(25,h*.10), cy=y+h*.565;
+        sign(c,v.limit,limitX+r,cy,r);
+        text(c,'км/ч',limitX+2*r+10,cy+6,21,limitW-2*r-10,p.text);
+    }
+    if(v.limitNote)text(c,v.limitNote,limitX,y+h*.735,17,limitW,p.dim);
+    drawDirection(c,v,left,y+h*.835,inner,21);
+    if(v.nextCamera)text(c,v.nextCamera,left,y+h*.961,21,inner,p.dim);
 }
 function profileText(v,target){
     const p=v.outputProfiles[target];
@@ -195,9 +292,9 @@ function profileText(v,target){
     if(!p.fields)return 'Состав не подтверждён';
     const f=p.fields, parts=[];
     if(f.limit)parts.push('Лимит '+(v.limit===null?'—':v.limit));
-    if(f.direction)parts.push(v.side==='unknown'?'Сторона —':faces[v.side]);
+    if(f.direction)parts.push(directionLabel(v));
     if(f.distance)parts.push(distance(v.distance));
-    if(f.types)parts.push(v.types.slice(0,3).join(', ')||'Камера');
+    if(f.types)parts.push(v.typeLabel);
     if(f.speed)parts.push((v.speed===null?'—':v.speed)+' км/ч');
     if(f.status)parts.push(phases[v.phase]);
     return parts.join('  ·  ')||'Все поля скрыты';
@@ -224,10 +321,10 @@ function preview(c,v,target,x,y,w,h,scaleOverride) {
     }
     const main=[];
     if(profile.distance)main.push(distance(v.distance));
-    if(profile.direction)main.push(v.side==='unknown'?'Сторона —':faces[v.side]);
+    if(profile.direction)main.push(directionLabel(v));
     if(profile.speed)main.push((v.speed===null?'—':v.speed)+' км/ч');
     const aux=[];
-    if(profile.types)aux.push(v.types.slice(0,3).join(', ')||'Камера');
+    if(profile.types)aux.push(v.typeLabel);
     if(profile.status)aux.push(phases[v.phase]);
     const primary=main.length?main.join('  ·  '):aux.join(' · ');
     text(c,primary,tx,baseline+5,(compact?21:35)*scale,w-(tx-x)-18,ink,true);
@@ -336,15 +433,9 @@ function editorDraw(c,v,focus) {
     c.roundRect(x,y,w,h,12,C.panel);
     text(c,screens.center,x+16,y+27,24,w-28,C.text,true);
     if(v.sample&&c.subscene){
-        const scale=Math.min((w-36)/651,(h-45)/451);
-        const left=x+(w-651*scale)/2;
-        c.subscene(left,y+35,scale,cc=>{
-            if(cc.hero)cc.hero(0,0,651,451);
-            else cc.roundRect(0,0,651,451,12,'#191613');
-            text(cc,'До камеры',44,81,46,560,'#f4f6f5',true);
-            centralDistance(cc,Object.assign({},v.sample,{centralScale:pct}),44,189,86,565,'#ffca93');
-            text(cc,faces[v.sample.side],49,242,25,560,'#f4f6f5',false);
-        });
+        const sampleW=626,sampleH=246,scale=Math.min((w-36)/sampleW,(h-45)/sampleH);
+        const left=x+(w-sampleW*scale)/2;
+        c.subscene(left,y+35,scale,cc=>hero(cc,Object.assign({},v.sample,{centralScale:pct}),0,0,sampleW,sampleH));
     }
     const mirrorScale=draft===null?v.previewOverride:pct;
     drawPhysical(c,v,'map',x+518,y,w,h,mirrorScale);
@@ -363,4 +454,4 @@ function editorDraw(c,v,focus) {
         }else button(c,b,focus);
     });
 }
-module.exports={C,open,openLabel,phases,faces,screens,confirmedDirection,model,distance,text,centralDistance,hero,map,profileText,preview,editor,editorDraw,button,cameraIcon,sampleFrame};
+module.exports={C,alertColors,open,openLabel,phases,faces,screens,confirmedDirection,model,directionLabel,drawDirection,distance,text,hero,map,profileText,preview,editor,editorDraw,button,cameraIcon,sampleFrame};

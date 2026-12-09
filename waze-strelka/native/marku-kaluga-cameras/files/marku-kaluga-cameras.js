@@ -13,6 +13,7 @@ var officialData = require('./official-camera-data'), databaseVersion = require(
 var captureData = require('./capture-data');
 var crypto = require('crypto');
 var zlib = require('zlib');
+var alertCard = require('./alert-card');
 var cameraLayers = require('./camera-layers');
 var regionalData = require('./russia-regional-store');
 var speedcamPrivate = require('./speedcam-private');
@@ -112,7 +113,7 @@ function start(options) {
   var settingsPath = path.join(dataDir, 'settings.json'), settings;
   try { settings = readSettings(settingsPath); }
   catch (e) { storageError = e.message; settings = { enabled: true, outputs: { cluster: false, hud: false }, hudOpacityPct: 100, cardLayout: cardLayout.defaultLayouts(), cardComposition: cardComposition.normalize(), alertPreferences: alertPreferences.normalize(), overspeedPreferences: warningPolicy.normalize() }; }
-  var state = { serviceVersion: '0.13.10', enabled: settings.enabled, outputs: settings.outputs, hudOpacityPct: settings.hudOpacityPct,
+  var state = { serviceVersion: '0.13.19', enabled: settings.enabled, outputs: settings.outputs, hudOpacityPct: settings.hudOpacityPct,
     cardLayout: settings.cardLayout, centerCameraScalePct: settings.centerCameraScalePct || null,
     layoutPreview: null, layoutPreviewResult: null, layoutPreviewTrace: [], atlasSamplesRevision: 0,
     cardComposition: settings.cardComposition,
@@ -701,6 +702,10 @@ function start(options) {
     else if(!state.alert&&state.nearest&&state.nearest.filterMatched===false)state.speedWarning.reason='TYPE_DISABLED';
     if (state.alert) { state.alert.speedKmh = warningFix ? warningFix.speedKmh : null; state.alert.overspeed = state.speedWarning.overspeed; state.alert.speedWarning = state.speedWarning;
       if (warningFix && Number.isFinite(warningFix.headingDeg)) state.alert.captureClass = captureData.classify(state.alert.capture, warningFix.headingDeg, state.alert.cameraFacing); }
+    if (state.alert) {
+      state.alert.nextCamera = state.nextAlert;
+      state.alert.presentation = alertCard.presentation(state.alert);
+    }
     if (state.displayTest.active && (!state.actions.displayTest.allowed || !testTargetEnabled(state.displayTest.target))) stopDisplayTest(!state.actions.displayTest.allowed ? state.actions.displayTest.code : 'OUTPUTS_OFF');
     var displayAlert = state.displayTest.active ? cameraLayers.displaySample(state.displayTest.calibration) : state.alert;
     var displayOutputs = state.displayTest.active && state.displayTest.target ? {

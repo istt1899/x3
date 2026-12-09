@@ -138,7 +138,7 @@ function styleMatches(actual,original,brightnessPct,opacityPct){
         // A changed capture side alone must refresh both actual image refs even
         // if the distance, speed, limit, control list and position all match.
         for (const side of ['front', 'rear', 'both', 'unknown']) {
-            const directional = Object.assign({}, liveAlert, { capture: { side, verified: side !== 'unknown' }, captureClass: side });
+            const directional = Object.assign({}, liveAlert, { captureDirection: side, captureDirectionVerified: side !== 'unknown' });
             const hudPicture = card.card(directional, 'hud'), mapPicture = card.card(directional, 'map');
             const previousCount = wireFrames.length;
             display.update(directional, outputs);
@@ -197,10 +197,8 @@ function styleMatches(actual,original,brightnessPct,opacityPct){
         assert.strictEqual(card.presentation(uncertain).direction,'unknown');
         // Sample interior regions of all six visible groups, away from dividers.
         const zones = {
-            hud: { limit:[13,10,65,94], distance:[82,37,181,64], types:[81,71,180,94],
-                direction:[197,20,250,60], speed:[251,30,309,73], status:[82,8,188,27] },
-            map: { limit:[130,40,173,95], distance:[13,46,126,76], types:[13,8,201,29],
-                direction:[183,36,221,83], speed:[230,38,309,78], status:[213,8,309,29] }
+            limit:[14,34,69,94], distance:[80,34,181,64], types:[80,71,185,94],
+            direction:[189,32,222,72], speed:[239,32,307,76], status:[213,6,307,29]
         };
         function tile(image, [x0,y0,x1,y1]) {
             const rows = [];
@@ -208,7 +206,7 @@ function styleMatches(actual,original,brightnessPct,opacityPct){
             return Buffer.concat(rows);
         }
         for (const target of ['hud','map']) {
-            const areas=zones[target], original=card.card(uncertain,target);
+            const areas=zones, original=card.card(uncertain,target);
             assert(card.card(uncertain,target,composition.normalize()[target]).equals(original));
             assert(card.card(uncertain,target,noContent).equals(Buffer.alloc(original.length)));
             for (const key of composition.KEYS) {
