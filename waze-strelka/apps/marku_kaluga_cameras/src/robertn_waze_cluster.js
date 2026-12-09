@@ -256,7 +256,7 @@ class WazeClusterApp extends OnlineApp {
         this._logs.on('change', () => this._renderLogs());
         this._cameraState = null;
         this._cameraInfoMode = null;
-        this._parking = new BmwParkingBridge();
+        this._parking = new BmwParkingBridge(someipBuilders);
         this._parking.on('change', () => this._parkingChanged());
         this._cameras = new CameraControl();
         this._cameras.on('change', () => { this._refreshCameraFeedback(); this._refreshAtlasPreview(); this._syncPlacementPreview(); this._renderCameras(); this._renderHudOpacity(); this._handleAudioRequest(); });

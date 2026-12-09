@@ -2,19 +2,33 @@
 'use strict';
 
 // Read-only checks against the upstream validators. The upstream CLI main is
-// not executed: no install, systemctl, vehicle discovery, SDK donor or SSH.
+// not executed: no install, systemctl, vehicle discovery, on-unit SDK donor or SSH.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const vm = require('vm');
 const assert = require('assert');
-const { untar } = require('./upstream/oap_link');
+const { build: linkSource, untar } = require('./upstream/oap_link');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLISH = path.join(ROOT, 'dist', 'publish', 'kaluga-cameras');
 const USB = path.resolve(ROOT, '..', 'output', 'kaluga-cameras-usb', 'mgu-repo', 'kaluga-cameras');
 const QA = fs.mkdtempSync(path.join(ROOT, 'dist', 'package-check-'));
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+// Stand-in for the three SDK modules supported by the installed ID7 app.
+// The linker reads the donor's module table without executing its app entry.
+const DONOR = path.join(QA, 'fixture-donor.js');
+fs.writeFileSync(DONOR, `(function(){function r(){}return r})()({
+    1:[function(){},{
+        "oap-sdk/src/core/OnlineApp.js":2,
+        "oap-sdk/src/logging/logging":3,
+        "oap-sdk/src/someip/someipBuilders":4
+    }],
+    2:[function(){},{}],
+    3:[function(){},{}],
+    4:[function(){},{}]
+},{},[1]);`);
 function mkdirp(dir) { if (!fs.existsSync(dir)) { mkdirp(path.dirname(dir)); fs.mkdirSync(dir); } }
 
 const deployFile = path.join(__dirname, 'upstream', 'mgu-deploy.js');
@@ -85,6 +99,10 @@ published.components.forEach((c) => {
         assert.strictEqual(c.build, 'unit');
         assert(!members.some((m) => /node_modules\/oap-sdk|javascript\/app\.js/.test(m.name)));
         const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'mgu-app.json'), 'utf8'));
+        const linked = path.join(QA, 'linked-app.tgz');
+        linkSource(dir, linked, { donors: [DONOR], epoch: 1700000000 });
+        assert(untar(fs.readFileSync(linked)).some(member => /(?:^|\/)javascript\/app\.js$/.test(member.name)),
+            'Linked OAP package has no application entry');
         const uiDir = path.join(dir, manifest.tree, 'rhmiData', 'uiDescriptions', 'ID7');
         require('./test_rhmi_graph').checkGraph(fs.readFileSync(path.join(uiDir, 'application.xml'), 'utf8'),
             JSON.parse(fs.readFileSync(path.join(uiDir, 'uiDescription.json'), 'utf8')));
@@ -95,4 +113,4 @@ published.components.forEach((c) => {
     assert.strictEqual(result.version, expectedVersion);
     console.log('PASS: upstream ' + c.kind + ' validator + catalog SHA/size/requires/USB: ' + c.id);
 });
-console.log('PASS: upstream validators only; SDK link, systemd and RHMI on head unit remain untested');
+console.log('PASS: upstream validators and OAP linker with a synthetic ID7 SDK donor');

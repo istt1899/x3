@@ -11,12 +11,19 @@ async function gearSignals() {
     let availability, closed=0;
     const proxy={
         init(){},
-        subscribeToAvailability(fn){availability=fn;},
-        isAvailable(){return true;},
-        subscribe(spec){listeners.set(spec.name,spec.onReceive);},
-        shutdown(){closed++;}
+        _someIpProxy:{
+            subscribeToAvailability(fn){availability=fn;},
+            isAvailable(){return true;},
+            shutdown(){closed++;}
+        },
+        statusGearboxDrive:{subscribe(fn){listeners.set('statusGearboxDrive',fn);}},
+        DataPowerTrain2:{subscribe(fn){listeners.set('DataPowerTrain2',fn);}}
     };
-    const bridge=new BmwParkingBridge(()=>proxy);
+    const bridge=new BmwParkingBridge({buildTypedProxy(iface,instance){
+        assert.strictEqual(iface,'de.bmw.infrastructure.VehicleInformation');
+        assert.strictEqual(instance,'1');
+        return proxy;
+    }});
     assert.strictEqual(bridge.reason(),PARK_UNKNOWN);
     bridge.start();
     await bridge.session.ready;
@@ -47,6 +54,15 @@ async function gearSignals() {
     await bridge.cleanup;
     assert.strictEqual(bridge.reason(),PARK_UNKNOWN);
     assert.strictEqual(closed,1);
+
+    delete proxy._someIpProxy;
+    listeners.clear();
+    bridge.start();
+    await bridge.session.ready;
+    assert.strictEqual(bridge.reason(),PARK_UNKNOWN);
+    assert.strictEqual(listeners.size,0,'selector cannot be trusted without availability monitoring');
+    bridge.stop();
+    await bridge.cleanup;
 }
 
 async function editor() {

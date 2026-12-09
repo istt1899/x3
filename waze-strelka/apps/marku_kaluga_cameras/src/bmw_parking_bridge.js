@@ -2,10 +2,9 @@
 'use strict';
 
 const EventEmitter = require('events');
-const fs = require('fs');
-const path = require('path');
 const fields = ['statusGearboxDrive', 'DataPowerTrain2'];
-const interfaceFile = 'de_bmw_infrastructure_VehicleInformation.json';
+const vehicleInformation = 'de.bmw.infrastructure.VehicleInformation';
+const vehicleInformationInstance = '1';
 const PARK_ONLY = 'Настройка доступна только в режиме P. Переключите селектор в P.';
 const PARK_UNKNOWN = 'Настройка доступна только в режиме P. Ожидаю подтверждения положения селектора.';
 
@@ -30,16 +29,10 @@ function nativeTick(fn) {
     });
 }
 
-function createProxy() {
-    const file = path.resolve(__dirname, '..', '..', 'someipInterfaces', interfaceFile);
-    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return require('someip').buildProxy(config, '1');
-}
-
 class BmwParkingBridge extends EventEmitter {
-    constructor(open = createProxy) {
+    constructor(builders) {
         super();
-        this.open = open;
+        this.builders = builders;
         this.session = null;
         this.state = null;
         this.cleanup = Promise.resolve();
@@ -69,22 +62,25 @@ class BmwParkingBridge extends EventEmitter {
         };
         session.ready = this.cleanup.then(async () => {
             if (!active()) return;
-            const proxy = await nativeTick(this.open);
+            const proxy = await nativeTick(() => this.builders.buildTypedProxy(vehicleInformation, vehicleInformationInstance));
             session.proxy = proxy;
             if (!active()) return;
             await nativeTick(() => proxy.init());
             if (!active()) return;
-            await nativeTick(() => proxy.subscribeToAvailability(available));
+            // Some SDK versions expose availability on the wrapped BMW proxy.
+            const availability = typeof proxy.subscribeToAvailability === 'function' ? proxy : proxy._someIpProxy;
+            if (!availability || typeof availability.subscribeToAvailability !== 'function') return;
+            await nativeTick(() => availability.subscribeToAvailability(available));
             if (!active()) return;
-            if (proxy.isAvailable && proxy.isAvailable()) available(true);
+            if (typeof availability.isAvailable === 'function' && availability.isAvailable()) available(true);
             for (const field of fields) {
                 if (!active()) return;
-                await nativeTick(() => proxy.subscribe({ name: field, onReceive: value => {
+                await nativeTick(() => proxy[field].subscribe(value => {
                     if (!active() || !session.available) return;
                     session.values.set(field, decode(field, value));
                     const evidence = Array.from(session.values.values());
                     this._setState(evidence.includes(false) ? false : evidence.every(v => v === true) ? true : null);
-                } })).catch(() => { /* An MGU can offer only one of the notifiers. */ });
+                })).catch(() => { /* An MGU can offer only one of the notifiers. */ });
             }
         }).catch(() => { available(false); });
     }
@@ -96,7 +92,9 @@ class BmwParkingBridge extends EventEmitter {
         this._setState(null);
         this.cleanup = session.ready.then(() => {
             const proxy = session.proxy;
-            if (proxy && proxy.shutdown) return nativeTick(() => proxy.shutdown());
+            if (!proxy) return;
+            const lifecycle = typeof proxy.shutdown === 'function' ? proxy : proxy._someIpProxy;
+            if (lifecycle && typeof lifecycle.shutdown === 'function') return nativeTick(() => lifecycle.shutdown());
         }).catch(() => {});
     }
 }
