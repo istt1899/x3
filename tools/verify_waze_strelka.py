@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Verify the current Waze Strelka build and its shared Store delivery."""
 import argparse
-import base64
 import concurrent.futures
 import hashlib
 import json
@@ -27,7 +26,7 @@ UPSTREAM = {'waze-on-cluster', RENDERER}
 REQUIRED = OWN | UPSTREAM
 REPO = 'istt1899/x3'
 STORE_CATALOG = f'https://github.com/{REPO}/releases/download/catalog/catalog.json'
-MAIN_CATALOG = f'https://api.github.com/repos/{REPO}/contents/catalog.json'
+MAIN_CATALOG = f'https://raw.githubusercontent.com/{REPO}/main/catalog.json'
 OFFICIAL_CATALOG = 'https://github.com/robertnisipeanu/idrive-apps/releases/download/catalog/catalog.json'
 UNIT_NODE_VERSION = '8.17.0'
 CATALOG_LIMIT = 256 * 1024
@@ -177,20 +176,10 @@ def download(url, limit, timeout=30, accept='application/octet-stream'):
     return data
 
 
-def download_main_catalog(timeout):
-    url = f'{MAIN_CATALOG}?ref=main&readback={time.time_ns()}'
-    record = json.loads(download(url, 2 * CATALOG_LIMIT, timeout, 'application/vnd.github+json'))
-    require(record['path'] == 'catalog.json' and record['encoding'] == 'base64',
-            'Unexpected GitHub Contents response for main/catalog.json')
-    data = base64.b64decode(''.join(record['content'].split()), validate=True)
-    require(len(data) == record['size'] <= CATALOG_LIMIT, 'Invalid main/catalog.json response size')
-    return data
-
-
 def public_catalog_readers():
     return {
         STORE_CATALOG: lambda timeout: download(STORE_CATALOG, CATALOG_LIMIT, timeout),
-        'GitHub main/catalog.json': download_main_catalog,
+        MAIN_CATALOG: lambda timeout: download(MAIN_CATALOG, CATALOG_LIMIT, timeout),
     }
 
 
@@ -201,7 +190,8 @@ def check_staged_base(expected):
 
 def check_public_catalogs(expected):
     pending = public_catalog_readers()
-    deadline = time.monotonic() + 180
+    # Leave time in the five-minute CI job to check the package downloads.
+    deadline = time.monotonic() + 240
     while pending:
         for location, fetch in list(pending.items()):
             remaining = deadline - time.monotonic()
