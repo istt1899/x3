@@ -146,12 +146,12 @@
     {
       "id": "marku_kaluga_cameras",
       "kind": "app",
-      "version": "0.13.18",
+      "version": "0.13.19",
       "title": "Яндекс Стрелка",
       "description": "Независимое приложение для BMW ID7. Интерфейс «Маяк», карта камер, ограничения скорости, HUD и приборная панель.",
       "build": "unit",
       "requires": {
-        "marku-kaluga-cameras": "0.13.10",
+        "marku-kaluga-cameras": "0.13.19",
         "mgu-deploy": "0.7.11",
         "cluster-render": "0.8.24"
       },
@@ -160,10 +160,10 @@
         "ID7"
       ],
       "artifact": {
-        "name": "marku_kaluga_cameras@0.13.18.tgz",
-        "size": 924829,
-        "sha256": "6911c96ce69be200d7735f06433226fd67eab2bc191e266143278c0a88e3a5ed",
-        "url": "https://github.com/istt1899/x3/releases/download/waze-strelka-0.13.18/marku_kaluga_cameras%400.13.18.tgz"
+        "name": "marku_kaluga_cameras@0.13.19.tgz",
+        "size": 926733,
+        "sha256": "b145e725e659cd18701cdd5c17780e0479d62b8f6a6ecb7221f7ccdabbcbb2a8",
+        "url": "https://github.com/istt1899/x3/releases/download/waze-strelka-0.13.19/marku_kaluga_cameras%400.13.19.tgz"
       },
       "icon": "https://raw.githubusercontent.com/istt1899/x3/ccd20830b5e27088590c5cf7f1903b41c59b3cd3/marku_kaluga_cameras%400.13.14.png",
       "iconSha256": "027d5e135432ee1cb575f2b6390e3807439ceb955ecb7bfd6ad1d8c3a094908a"
@@ -171,7 +171,7 @@
     {
       "id": "marku-kaluga-cameras",
       "kind": "tool",
-      "version": "0.13.10",
+      "version": "0.13.19",
       "title": "Сервис камер Атлас",
       "description": "Офлайн-база камер, предупреждения на приборной панели и проекции BMW ID7",
       "optional": true,
@@ -187,10 +187,10 @@
         5000
       ],
       "artifact": {
-        "name": "marku-kaluga-cameras@0.13.10.tgz",
-        "size": 1847969,
-        "sha256": "a3d6c47ff7b5d06de75d2d2bef8473c4f1e50087567efccdd91e580a7230b491",
-        "url": "https://raw.githubusercontent.com/istt1899/x3/97778f7a6aa14a0dc68da306590478cc57d71770/marku-kaluga-cameras%400.13.10.tgz"
+        "name": "marku-kaluga-cameras@0.13.19.tgz",
+        "size": 1880612,
+        "sha256": "a67da38d217e0c6863ef5064e96e892022fe98a9377789cf38220378b2ebf0fa",
+        "url": "https://github.com/istt1899/x3/releases/download/waze-strelka-0.13.19/marku-kaluga-cameras%400.13.19.tgz"
       }
     },
     {
