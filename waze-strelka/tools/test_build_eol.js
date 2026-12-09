@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
-// Host-only integration regression. Both builds run in disposable copies;
+// Host-only integration regressions. Builds run in disposable copies;
 // neither the working checkout nor a vehicle is written to by this test.
 const assert = require('assert');
 const fs = require('fs');
@@ -35,7 +35,7 @@ function readSource(name) {
 }
 function sourceFiles() {
     const names = new Set([APP + '/mgu-app.json', APP + '/release.json', TOOL + '/component.json',
-        'tools/build.js', 'tools/canonical-bytes.js', 'tools/test_rhmi_graph.js',
+        'tools/build.js', 'tools/canonical-bytes.js', 'tools/test_rhmi_graph.js', 'tools/verify-oap-source.js',
         'tools/upstream/oap_link.js', 'tools/upstream/oap_pack.js', 'tools/upstream/mgu-install.js',
         APP + '/tools/gen_locales.js', APP + '/tools/test_i18n.js']);
     const manifest = JSON.parse(readSource(APP + '/mgu-app.json'));
@@ -74,11 +74,16 @@ function copyFixture(directory, names, eol) {
         fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, output);
     });
 }
-function run(directory, script) {
+function run(directory, script, expectedFailure) {
     const result = cp.spawnSync(process.execPath, [inside(directory, script)], {
         cwd: directory, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 60000
     });
     if (result.error) throw result.error;
+    if (expectedFailure) {
+        assert.strictEqual(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stderr, expectedFailure);
+        return;
+    }
     assert.strictEqual(result.status, 0, script + ' failed in ' + path.basename(path.dirname(directory)) + ':\n' + result.stdout + result.stderr);
 }
 function artifacts(directory) {
@@ -92,6 +97,11 @@ function artifacts(directory) {
         assert.strictEqual(sha(bytes), component.artifact.sha256);
         return { id: component.id, kind: component.kind, name: component.artifact.name, sha256: sha(bytes), size: bytes.length };
     }).sort((a, b) => a.id.localeCompare(b.id));
+}
+function verifyMissingModuleIsBlocked(directory) {
+    const bridge = inside(directory, APP + '/src/bmw_parking_bridge.js');
+    fs.appendFileSync(bridge, "\nrequire('someip');\n");
+    run(directory, 'tools/build.js', /src\/bmw_parking_bridge\.js requires "someip": not an app module, a Node builtin or an sdk name in mgu-app\.json/);
 }
 function main() {
     // Check the actual generator without write(): this catches drift in the
@@ -126,6 +136,25 @@ function main() {
         });
     });
     console.log('PASS locale generation and i18n checks on LF/CRLF inputs; binary resources preserved; working checkout unchanged');
+    const invalid = inside(tempRoot, 'invalid/project');
+    copyFixture(invalid, names, 'lf');
+    verifyMissingModuleIsBlocked(invalid);
+    assert(!fs.existsSync(inside(invalid, 'dist/publish')), 'Failed build wrote a publish directory');
+    assert(!fs.existsSync(inside(tempRoot, 'invalid/output')), 'Failed build wrote a USB directory');
+    copyFixture(invalid, names, 'lf');
+    fs.appendFileSync(inside(invalid, APP + '/src/bmw_parking_bridge.js'), '\nrequire("someip");\n');
+    run(invalid, 'tools/build.js', /src\/bmw_parking_bridge\.js must use require\('someip'\) for OAP linking/);
+    assert(!fs.existsSync(inside(invalid, 'dist/publish')), 'Unlinked import wrote a publish directory');
+
+    const catalog = inside(lf, 'dist/publish/kaluga-cameras/catalog.json');
+    const usbCatalog = inside(tempRoot, 'lf/output/kaluga-cameras-usb/mgu-repo/kaluga-cameras/catalog.json');
+    const priorCatalog = fs.readFileSync(catalog);
+    const priorUsbCatalog = fs.readFileSync(usbCatalog);
+    verifyMissingModuleIsBlocked(lf);
+    assert.deepStrictEqual(artifacts(lf), canonical);
+    assert.deepStrictEqual(fs.readFileSync(catalog), priorCatalog);
+    assert.deepStrictEqual(fs.readFileSync(usbCatalog), priorUsbCatalog);
+    console.log('PASS unresolved someip import stops the build before export and preserves prior outputs');
 }
 try { main(); }
 finally {

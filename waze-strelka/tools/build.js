@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 
-// Host-only: source package + native kit, then the official Store USB generator.
-// No head-unit connection and no SDK donor is used by this build.
+// Host-only: verify the source package, then write the native kit and Store USB.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const cp = require('child_process');
 const { packSource, readManifest, untar } = require('./upstream/oap_link');
 const canonicalBytes = require('./canonical-bytes');
+const verifySourceArchive = require('./verify-oap-source');
 const { tgz, MTIME } = require('./upstream/oap_pack');
 
 const ROOT = path.join(__dirname, '..');
@@ -18,6 +19,25 @@ const PUBLISH = path.join(ROOT, 'dist', 'publish', 'kaluga-cameras');
 const USB = path.resolve(ROOT, '..', 'output', 'kaluga-cameras-usb');
 const sha = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const json = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+
+function buildSourceArchive() {
+    const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'strelka-pack-'));
+    try {
+        const file = path.join(scratch, 'source.tgz');
+        const members = packSource(APP, file);
+        if (members.some((name) => /(?:^|\/)(?:oap-sdk|node_modules)(?:\/|$)|javascript\/app\.js$/.test(name))) {
+            throw new Error('source artifact contains a bundled SDK or linked app');
+        }
+        const bytes = tgz(untar(fs.readFileSync(file)).map(entry => ({
+            name: entry.name, data: canonicalBytes(entry.name, entry.data), mode: 0o644
+        })), MTIME);
+        verifySourceArchive(bytes);
+        return bytes;
+    } finally {
+        fs.rmSync(path.join(scratch, 'source.tgz'), { force: true });
+        fs.rmdirSync(scratch);
+    }
+}
 
 function main() {
     const m = readManifest(APP);
@@ -34,17 +54,9 @@ function main() {
     const uiDir = path.join(APP, m.tree, 'rhmiData', 'uiDescriptions', 'ID7');
     require('./test_rhmi_graph').checkGraph(fs.readFileSync(path.join(uiDir, 'application.xml'), 'utf8'),
         JSON.parse(fs.readFileSync(path.join(uiDir, 'uiDescription.json'), 'utf8')));
-    fs.mkdirSync(PUBLISH, { recursive: true });
-    fs.mkdirSync(USB, { recursive: true });
     const appName = m.id + '@' + m.version + '.tgz';
     const appFile = path.join(PUBLISH, appName);
-    const members = packSource(APP, appFile);
-    fs.writeFileSync(appFile, tgz(untar(fs.readFileSync(appFile)).map(entry => ({
-        name: entry.name, data: canonicalBytes(entry.name, entry.data), mode: 0o644
-    })), MTIME));
-    if (members.some((n) => /(?:^|\/)(?:oap-sdk|node_modules)(?:\/|$)|javascript\/app\.js$/.test(n))) {
-        throw new Error('source artifact contains a bundled SDK or linked app');
-    }
+    const appBytes = buildSourceArchive();
 
     const entries = [];
     component.files.forEach((f) => {
@@ -61,7 +73,11 @@ function main() {
     });
     entries.unshift({ name: 'component.json', data: Buffer.from(JSON.stringify(component, null, 2) + '\n'), mode: 0o644 });
     const toolName = component.id + '@' + component.version + '.tgz';
-    fs.writeFileSync(path.join(PUBLISH, toolName), tgz(entries, MTIME));
+    const toolBytes = tgz(entries, MTIME);
+    fs.mkdirSync(PUBLISH, { recursive: true });
+    fs.mkdirSync(USB, { recursive: true });
+    fs.writeFileSync(appFile, appBytes);
+    fs.writeFileSync(path.join(PUBLISH, toolName), toolBytes);
 
     const artifact = (name) => {
         const data = fs.readFileSync(path.join(PUBLISH, name));
