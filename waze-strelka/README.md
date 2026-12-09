@@ -343,6 +343,8 @@ node tools/prepare-github-release.js --output ../output/waze-strelka-release
 
 Сборка создаёт исходный пакет интерфейса и native kit сервиса. Закрытый BMW OAP SDK не включён: его берут из собственного firmware donor при установке на MGU. USB-каталог создаётся рядом в `../output/kaluga-cameras-usb`; общие зависимости должны быть доступны на машине/носителе. Сначала публикуются неизменяемые версионные архивы, затем обновляется `catalog.json` и прямой HTTPS-каталог.
 
+Перед публикацией свяжите распакованный исходный `.tgz` штатным `oap_link` на целевой версии Node.js с тестовым донором SDK, чтобы проверить разрешение всех импортов.
+
 ## Лицензии и данные
 
 Клон интерфейса Waze on Cluster и средства сборки: © 2026 Robert Nisipeanu, GPL-3.0-or-later, исходные уведомления сохранены. Расширения этого проекта: GPL-3.0-or-later. QR-код: сохранена исходная лицензия `LICENSE-qrcodegen.txt`. Клиент cluster-render: MPL-2.0 (`native/marku-kaluga-cameras/files/LICENSE.MPL-2.0`).
