@@ -44,7 +44,7 @@ assert.deepStrictEqual(empty.speedLimitMetadata.counts, { existingNumeric: 0, un
 assert.deepStrictEqual(regionalOnly.speedLimitMetadata.counts, { existingNumeric: 1048, unresolved: 1370 });
 const federal = require(path.join(base,'russia-regional-store'));
 const merged = federal.merge(bundle, require(path.join(base,'russia-camera-baseline.json')).regions);
-assert.strictEqual(merged.records.length, 23912);
+assert.strictEqual(merged.records.length, 24246);
 assert.strictEqual(new Set(merged.records.map(r => r.id)).size, merged.records.length);
 assert.strictEqual(merged.records.find(r => r.id === citySpeed.id), citySpeed, 'the newer exact OSM node wins over the federal row');
 

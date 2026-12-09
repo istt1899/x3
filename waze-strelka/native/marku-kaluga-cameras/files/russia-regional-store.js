@@ -163,8 +163,11 @@ function createRegionalStore(options) {
     if (!value) return null;
     var baseline = base.regions[region];
     validatePackage(value);
-    if (value.region !== region || value.sourceTimestamp < baseline.sourceTimestamp || digest(value) !== sha256 ||
-        (value.version === baseline.version ? digest(value) !== digest(baseline) : compare(value.version, baseline.version) < 0)) fail('REGION_STORAGE');
+    if (value.region !== region || digest(value) !== sha256) fail('REGION_STORAGE');
+    var order = compare(value.version, baseline.version);
+    if (order < 0 && value.sourceTimestamp <= baseline.sourceTimestamp) return null;
+    if (value.sourceTimestamp < baseline.sourceTimestamp || order < 0 ||
+        (order === 0 && sha256 !== digest(baseline))) fail('REGION_STORAGE');
     return value;
   }
   function file(region) { return path.join(dir, 'region-' + region + '.json'); }
@@ -178,7 +181,8 @@ function createRegionalStore(options) {
       try { previous = envelopePackage(version.previous, version.previousSha256, region); }
       catch (e) { errorCode = 'REGION_LOCAL_RECOVERED'; }
       try {
-        if (!envelopePackage(version.active, version.activeSha256, region)) fail('REGION_STORAGE');
+        if (!version.active) fail('REGION_STORAGE');
+        if (!envelopePackage(version.active, version.activeSha256, region)) return;
         downloaded[region] = version;
         if (!previous) {
           downloaded[region].previous = null;
@@ -201,7 +205,7 @@ function createRegionalStore(options) {
         return { region: id, name: p.name, count: p.count, withCameraLimit: p.withCameraLimit, withDirection: p.withDirection,
           withApproachLimit: p.withApproachLimit, withApproachDirection: p.withApproachDirection,
           withConditionalTag: p.withConditionalTag, conflictCount: p.conflictCount,
-          sourceTimestamp: p.sourceTimestamp, currentVersion: p.version, availableVersion: incoming ? incoming.version : null,
+          sourceTimestamp: p.sourceTimestamp, currentVersion: p.version, availableVersion: newer ? incoming.version : null,
           canRollback: !!(downloaded[id] && downloaded[id].previous),
           status: newer ? 'available' : p.count === 0 ? 'no-records' : downloaded[id] ? 'installed' : 'bundled' };
       })
@@ -250,8 +254,11 @@ function createRegionalStore(options) {
   function install(region) {
     var incoming = available[region], active = current(region);
     if (!incoming) fail('REGION_NOT_PUBLISHED');
-    if (incoming.sourceTimestamp < active.sourceTimestamp || compare(incoming.version, active.version) < 0) fail('REGION_DOWNGRADE');
-    if (incoming.version === active.version) return 'current';
+    var order = compare(incoming.version, active.version);
+    if (order < 0 && incoming.sourceTimestamp <= active.sourceTimestamp &&
+        compare(active.version, base.regions[region].version) === 0) return 'current';
+    if (incoming.sourceTimestamp < active.sourceTimestamp || order < 0) fail('REGION_DOWNGRADE');
+    if (order === 0) return 'current';
     safeStorage(true);
     emit('downloading');
     var transport = options.download || download;

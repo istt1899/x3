@@ -6,6 +6,7 @@ import json
 import math
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -119,15 +120,15 @@ def node_id(uri):
     return int(match[1])
 
 
-def check_index():
+def check_index(snapshot=SNAPSHOT):
     index = request_json({"cmd": "stats"}, "application/json")["name-index"]
-    if SNAPSHOT not in index.split(",")[1].split():
+    if snapshot not in index.split(",")[1].split():
         raise ValueError("QLever Planet snapshot changed")
     return index
 
 
-def collect(sites=SITES):
-    index = check_index()
+def collect(sites=SITES, *, snapshot=SNAPSHOT):
+    index = check_index(snapshot)
     candidates = select(MEMBERS % " ".join("node:" + str(site) for site in sites), 501)
     if {node_id(row["camera"]) for row in candidates} != set(sites):
         raise ValueError("at least one pilot camera has no direct OSM way membership")
@@ -168,9 +169,9 @@ def collect(sites=SITES):
             "memberships": memberships,
             "mappedRoads": sorted(near, key=lambda row: row["way"]),
         })
-    if index != check_index():
+    if index != check_index(snapshot):
         raise ValueError("QLever switched index during the pilot")
-    return {"status": "research-only", "endpoint": ENDPOINT, "sourceSnapshot": SNAPSHOT,
+    return {"status": "research-only", "endpoint": ENDPOINT, "sourceSnapshot": snapshot,
             "qleverIndex": index, "attribution": ATTRIBUTION, "license": LICENSE, "sites": evidence}
 
 
@@ -261,7 +262,7 @@ def clear_approach(points_from_camera, others):
     return False
 
 
-def verified_zone(site, center):
+def verified_zone(site, center, source_timestamp):
     if site["halfWidthM"] != BOX_HALF_WIDTH_M or len(site["memberships"]) != 1:
         return None
     anchor, = site["memberships"]
@@ -317,26 +318,34 @@ def verified_zone(site, center):
         return None
     return {"id": "osm:node:" + str(node_id(site["camera"])), "lat": center[1], "lon": center[0],
             "limit": None, "roadMapLimitKmh": int(limit),
-            "roadMapLimitSource": {"provider": "openstreetmap", "sourceTimestamp": "2026-09-21T00:00:00Z",
+            "roadMapLimitSource": {"provider": "openstreetmap", "sourceTimestamp": source_timestamp,
                                    "wayId": map_way, "tag": "maxspeed"},
             "coverageRadiusM": COVERAGE_RADIUS_M, "roads": roads, "travel": sorted(set(approved_travel))}
 
 
 def load_baseline(path):
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data["sourceSnapshot"] != SNAPSHOT:
-        raise ValueError("regional cameras use a different snapshot")
-    return {row[0]: (row[2], row[1]) for region in data["regions"] for row in region["records"]}
+    source_timestamp, snapshot = data["sourceTimestamp"], data["sourceSnapshot"]
+    try:
+        source_date = datetime.strptime(source_timestamp, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        raise ValueError("regional camera sourceTimestamp must be an ISO UTC timestamp") from None
+    if source_date.isoformat() + "Z" != source_timestamp:
+        raise ValueError("regional camera sourceTimestamp must be an ISO UTC timestamp")
+    if snapshot != f"https://planet.openstreetmap.org/pbf/planet-{source_date:%y%m%d}.osm.pbf":
+        raise ValueError("regional camera sourceSnapshot must be the official Planet URL for sourceTimestamp")
+    positions = {row[0]: (row[2], row[1]) for region in data["regions"] for row in region["records"]}
+    return positions, snapshot, source_timestamp
 
 
-def pack(sites, baseline):
+def pack(sites, baseline, *, snapshot, source_timestamp):
     zones = []
     for site in sites:
         center = baseline[node_id(site["camera"])]
-        zone = verified_zone(site, center)
+        zone = verified_zone(site, center, source_timestamp)
         if zone:
             zones.append(zone)
-    return {"schema": 1, "sourceSnapshot": SNAPSHOT, "sourceTimestamp": "2026-09-21T00:00:00Z",
+    return {"schema": 1, "sourceSnapshot": snapshot, "sourceTimestamp": source_timestamp,
             "attribution": ATTRIBUTION, "license": LICENSE,
             "zones": sorted(zones, key=lambda z: z["id"])}
 
@@ -348,11 +357,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         if args.baseline:
-            baseline = load_baseline(args.baseline)
+            baseline, snapshot, source_timestamp = load_baseline(args.baseline)
             requested = {camera: (*baseline[camera], BOX_HALF_WIDTH_M) for camera in args.camera_ids}
             if not requested:
                 raise ValueError("choose camera IDs for a bounded road pack")
-            result = pack(collect(requested)["sites"], baseline)
+            evidence = collect(requested, snapshot=snapshot)
+            result = pack(evidence["sites"], baseline, snapshot=snapshot, source_timestamp=source_timestamp)
         else:
             if args.camera_ids:
                 raise ValueError("camera IDs require --baseline")

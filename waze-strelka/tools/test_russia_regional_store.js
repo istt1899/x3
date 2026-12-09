@@ -23,9 +23,9 @@ const packs = Object.keys(baseline.regions).map(code => baseline.regions[code]);
 const count = key => packs.reduce((sum, p) => sum + p[key], 0);
 assert.strictEqual(packs.length, 84);
 assert.deepStrictEqual(packs.filter(p => p.count === 0).map(p => p.region), ['RU-CHU', 'RU-SE', 'RU-TY']);
-assert.strictEqual(count('count'), 11172);
-assert.strictEqual(count('withCameraLimit'), 5328);
-assert.strictEqual(count('withDirection'), 1466);
+assert.strictEqual(count('count'), 11517);
+assert.strictEqual(count('withCameraLimit'), 5396);
+assert.strictEqual(count('withDirection'), 1519);
 assert.strictEqual(count('withConditionalTag'), 9);
 assert.strictEqual(count('withApproachDirection'), 0);
 assert.strictEqual(count('withApproachLimit'), 0);
@@ -45,7 +45,12 @@ assert.throws(() => db.validateManifest(Object.assign({}, manifest, {
 
 const region = 'RU-NVS';
 const original = baseline.regions[region];
-const pack = Object.assign({}, original, { version: '2026.9.21.1', records: original.records.slice(1) });
+function nextRevision(version) {
+    const parts = version.split('.');
+    parts[3] = String(Number(parts[3] || 0) + 1);
+    return parts.join('.');
+}
+const pack = Object.assign({}, original, { version: nextRevision(original.version), records: original.records.slice(1) });
 pack.count--;
 if (original.records[0][4] !== null) pack.withCameraLimit--;
 if (original.records[0][5] !== null) {
@@ -58,7 +63,7 @@ if (original.records[0][6] !== null) pack.withConditionalTag--;
 const packBytes = Buffer.from(JSON.stringify(pack));
 const oldEntry = manifest.regions.find(entry => entry.region === region);
 const entry = Object.assign({}, pack, { records: undefined, artifact: {
-    url: oldEntry.artifact.url.replace('-2026.9.21.json', '-2026.9.21.1.json'),
+    url: oldEntry.artifact.url.replace('-' + original.version + '.json', '-' + pack.version + '.json'),
     size: packBytes.length, sha256: sha(packBytes)
 } });
 const manifestBytes = Buffer.from(JSON.stringify(Object.assign({}, manifest, {
@@ -134,13 +139,61 @@ async function main() {
         await regional.run('regional-download', region);
         regional.close();
         const regionPath = path.join(dir, 'regional-cameras', 'region-' + region + '.json');
-        const saved = JSON.parse(fs.readFileSync(regionPath));
+        const savedBytes = fs.readFileSync(regionPath);
+        const saved = JSON.parse(savedBytes);
         // A valid-looking changed position must still fail the persistent digest.
         saved.active.records[0][1] += 0.001;
         fs.writeFileSync(regionPath, JSON.stringify(saved));
         regional = db.createRegionalStore(options);
         assert.strictEqual(regional.status().errorCode, 'REGION_LOCAL_RECOVERED');
         assert.strictEqual(status().currentVersion, original.version);
+        regional.close();
+        regional = null;
+
+        const upgradeDir = path.join(dir, 'upgrade');
+        const upgradeStorage = path.join(upgradeDir, 'regional-cameras');
+        fs.mkdirSync(upgradeDir);
+        fs.mkdirSync(upgradeStorage);
+        const upgradePath = path.join(upgradeStorage, 'region-' + region + '.json');
+        fs.writeFileSync(upgradePath, savedBytes);
+        const upgraded = Object.assign({}, original, { version: nextRevision(pack.version) });
+        const upgradeSnapshot = path.join(upgradeDir, 'snapshot.json');
+        fs.writeFileSync(upgradeSnapshot, JSON.stringify(Object.assign({}, baseline.metadata, { regions: [upgraded] })));
+        const staleManifest = () => Promise.resolve(Buffer.from(JSON.stringify(Object.assign({}, manifest, { regions: [oldEntry] }))));
+        const upgradedOptions = Object.assign({}, options, {
+            dataDir: upgradeDir, snapshot: upgradeSnapshot, fetchManifest: staleManifest
+        });
+        regional = db.createRegionalStore(upgradedOptions);
+        assert.strictEqual(regional.status().errorCode, null, 'A verified older download yields to the upgraded bundle');
+        assert.strictEqual(status().currentVersion, upgraded.version);
+        assert.strictEqual(status().canRollback, false, 'A rollback cannot reintroduce a superseded package');
+        assert(fs.readFileSync(upgradePath).equals(savedBytes), 'Loading leaves the stored archive intact');
+        assert.strictEqual((await regional.run('regional-list')).phase, 'listed');
+        assert.strictEqual(status().availableVersion, null);
+        const downloadsBeforeStaleCheck = downloads;
+        assert.strictEqual((await regional.run('regional-download', region)).phase, 'current');
+        assert.strictEqual(downloads, downloadsBeforeStaleCheck, 'A stale manifest must never fetch an artifact');
+        regional.close();
+
+        regional = db.createRegionalStore(Object.assign({}, upgradedOptions, { snapshot: sourcePath }));
+        assert.strictEqual(status().currentVersion, pack.version);
+        assert.strictEqual((await regional.run('regional-download', region)).errorCode, 'REGION_DOWNGRADE');
+        regional.close();
+
+        const conflict = Object.assign({}, pack, { version: upgraded.version });
+        const conflictingEnvelope = Object.assign({}, JSON.parse(savedBytes), {
+            active: conflict, activeSha256: sha(JSON.stringify(conflict))
+        });
+        fs.writeFileSync(upgradePath, JSON.stringify(conflictingEnvelope));
+        regional = db.createRegionalStore(upgradedOptions);
+        assert.strictEqual(regional.status().errorCode, 'REGION_LOCAL_RECOVERED', 'Same-version contents must agree');
+        assert.strictEqual(status().currentVersion, upgraded.version);
+        regional.close();
+
+        fs.writeFileSync(upgradePath, JSON.stringify(saved));
+        regional = db.createRegionalStore(upgradedOptions);
+        assert.strictEqual(regional.status().errorCode, 'REGION_LOCAL_RECOVERED', 'A stale archive still has to pass its digest');
+        assert.strictEqual(status().currentVersion, upgraded.version);
         regional.close();
         regional = null;
 
@@ -195,7 +248,7 @@ async function main() {
         assert.strictEqual(frame.state.regionalDatabase.regions.length, 84);
         assert(frame.bytes < 65536, 'Real status must fit the control receive window: ' + frame.bytes);
         assert.strictEqual(frame.state.database.state, 'ready', frame.state.databaseUpdate.message);
-        assert.deepStrictEqual(frame.state.database.nationalOsm, { sourceRecords: 11172, additionalRecords: 8642 });
+        assert.deepStrictEqual(frame.state.database.nationalOsm, { sourceRecords: 11517, additionalRecords: 8976 });
         assert(frame.state.regionalDatabase.regions.some(item => item.region === region && item.count === original.count));
         const camera = original.records.find(r => r[0] === 653112132);
         for (const m of [-205, -180, -155]) {
@@ -246,7 +299,7 @@ async function main() {
         app.tick();
         await regionalCommand('regional-download', 'updated');
         assert.strictEqual(app.state().database.count, countBeforeInstall - 1);
-        assert.deepStrictEqual(app.state().database.nationalOsm, { sourceRecords: 11171, additionalRecords: 8641 });
+        assert.deepStrictEqual(app.state().database.nationalOsm, { sourceRecords: 11516, additionalRecords: 8975 });
         await regionalCommand('regional-rollback', 'rolled-back');
         assert.strictEqual(app.state().database.count, countBeforeInstall);
         console.log('PASS national OSM import, 80 offline packages, one-region update/restart/rollback/recovery, actual official Kaluga evidence and regional warning; socket payload ' + frame.bytes + '/' + activeFrame.bytes + ' bytes');

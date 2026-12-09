@@ -33,7 +33,7 @@ attribution and a per-point source link; mobile ambushes, typical police
 locations and hazard POIs are excluded at import. Community positions are
 never merged into OSM or official records.
 
-Russian national camera-point snapshot (2026-09-21): © OpenStreetMap
+Russian national camera-point snapshot (2026-11-30): © OpenStreetMap
 contributors, Open Data Commons Open Database License (ODbL) 1.0.
 https://www.openstreetmap.org/copyright
 https://opendatacommons.org/licenses/odbl/1-0/
