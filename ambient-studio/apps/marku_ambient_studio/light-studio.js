@@ -78,21 +78,29 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
         resetPreview();
         saveStrobe(strobeSetting, { ...strobe, [key]: value });
     }
-    function playStrobe() {
-        if (testPreview) { resetPreview(); return; }
-        confirmation = 0;
-        previewFinished = false;
-        const steps = strobeFrames(strobe.mode, strobe.burst, strobe.order, flashLengths[strobe.flash],
+    function previewSteps() {
+        return strobeFrames(strobe.mode, strobe.burst, strobe.order, flashLengths[strobe.flash],
             intervals[strobe.rate], strobe.mode === 0 && strobe.fog);
-        testPreview = { steps, started: Date.now() };
     }
-    function previewMask() {
-        if (!testPreview) return 0;
+    function playStrobe() {
+        const wasPlaying = testPreview && testPreview.started !== null;
+        resetPreview();
+        if (!wasPlaying) testPreview = { steps: previewSteps(), started: Date.now(), index: 0 };
+    }
+    function previewIndex() {
+        if (!testPreview) return -1;
+        if (testPreview.started === null) return testPreview.index;
         const index = frameAt(testPreview.steps, (Date.now() - testPreview.started) / previewScale);
-        if (index >= 0) return testPreview.steps[index].mask;
+        if (index >= 0) return index;
         resetPreview();
         previewFinished = true;
-        return 0;
+        return -1;
+    }
+    function stepPreview(direction) {
+        const index = previewIndex();
+        const steps = testPreview ? testPreview.steps : previewSteps();
+        resetPreview();
+        testPreview = { steps, started: null, index: Math.max(0, Math.min(steps.length - 1, index + direction)) };
     }
     function runBMW() {
         const status = hardwareStatus();
@@ -254,18 +262,34 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
             const frameIndex = point > 0 || started !== null
                 ? frameAt(times.map((ms) => ({ ms })), point) : frame;
             const hardware = showStrobe ? hardwareStatus() : null;
-            const mask = showStrobe ? previewMask() : (xs[frameIndex] || 0);
+            if (hardware && hardware.busy && testPreview) resetPreview();
+            const previewFrame = showStrobe ? previewIndex() : -1;
+            const step = testPreview && previewFrame >= 0 ? testPreview.steps[previewFrame] : null;
+            const playing = testPreview && testPreview.started !== null;
+            const mask = showStrobe ? (step ? step.mask : 0) : (xs[frameIndex] || 0);
             title('Фары BMW', 48, 158);
             label('Экранный предпросмотр', 575, 158, 22, C.accent, 'right');
             cv.roundRect(48, 177, 531, 220, 10, C.stage);
             drawHeadlights(cv, mask);
+            if (mask & 48) label('Вид сзади', 565, 382, 21, C.dim, 'right');
             label(lampLabel(mask), 48, 424, 24, C.text, 'left', true);
             if (!showStrobe) {
                 label(frameIndex < 0 ? 'Тест завершён' : 'Кадр ' + (frameIndex + 1) + ' из 4',
                     575, 424, 21, C.dim, 'right');
-            } else if (mask & 48) label('Вид сзади', 575, 424, 21, C.dim, 'right');
-            button(48, 435, 531, 43, showStrobe ? 'К редактору кадров' : 'Стробоскоп',
-                'strobe-toggle', () => openStrobe(!showStrobe), { primary: !showStrobe });
+            } else if (step) {
+                label('Кадр ' + (previewFrame + 1) + ' из ' + testPreview.steps.length + ' · ' + step.ms + ' мс',
+                    575, 424, 21, C.dim, 'right');
+            }
+            if (showStrobe && !showGuide) {
+                button(48, 435, 177, 43, 'К редактору', 'strobe-toggle', () => openStrobe(false));
+                button(235, 435, 167, 43, 'Пред. кадр', 'strobe-prev-frame', () => stepPreview(-1),
+                    { enabled: !hardware.busy && previewFrame > 0 });
+                button(412, 435, 167, 43, 'След. кадр', 'strobe-next-frame', () => stepPreview(1),
+                    { enabled: !hardware.busy && (!step || previewFrame < testPreview.steps.length - 1) });
+            } else {
+                button(48, 435, 531, 43, showStrobe ? 'К редактору кадров' : 'Стробоскоп',
+                    'strobe-toggle', () => openStrobe(!showStrobe), { primary: !showStrobe });
+            }
 
             if (showStrobe) {
                 const rateNames = ['до 1 Гц', 'до 2 Гц', 'до 3 Гц', 'до 4 Гц'];
@@ -337,7 +361,8 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                 }
                 button(1251, 302, 291, 45, leverOn ? 'Рычаг · Вкл' : 'Рычаг · Выкл', 'strobe-lever',
                     toggleLever, { selected: leverOn, enabled: !!lever || ctx.preview });
-                const previewNote = testPreview ? 'Идёт экранный тест · замедлен в 4 раза' : previewFinished
+                const previewNote = playing ? 'Идёт экранный тест · замедлен в 4 раза' : step
+                    ? 'Покадровый просмотр' : previewFinished
                     ? 'Экранный тест завершён' : strobe.mode === 2 ? 'Обе фары вспыхивают сериями с паузами' :
                         strobe.mode === 1 ? 'На BMW нужны раздельные выходы фар' :
                             'Для первого запуска выберите «Вместе» и «Дальний свет»';
@@ -366,7 +391,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                             (hardware.busy || (!screenOnly && !hardware.blocked)), selected: confirming,
                     });
                 }
-                button(1026, 424, 270, 53, testPreview ? 'Остановить предпросмотр' : 'Предпросмотр',
+                button(1026, 424, 270, 53, playing ? 'Остановить предпросмотр' : 'Предпросмотр',
                     'strobe-play', playStrobe, { enabled: !hardware.busy });
                 button(1308, 424, 234, 53, 'Как включить', 'strobe-guide', toggleGuide, { enabled: !hardware.busy });
                 return;

@@ -40,13 +40,88 @@ function open(vehicle, dir = dataDir) {
         captions.length = 0;
         page(cv, ctx.theme());
     }
+    const target = (key) => cv.targets.find((r) => r.key === 'studio-' + key);
     function press(key) {
-        const target = cv.targets.find((r) => r.key === 'studio-' + key);
-        assert(target, 'missing button: ' + key);
-        target.run();
+        const button = target(key);
+        assert(button, 'missing button: ' + key);
+        button.run();
     }
     draw();
-    return { captions, draw, press, leave: page.leave, settings: ctx.settings, control, page: () => selectedPage };
+    return { captions, draw, press, target, leave: page.leave, settings: ctx.settings, control, page: () => selectedPage };
+}
+
+function verifyFramePreview() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambient-strobe-frames-'));
+    const file = path.join(dir, 'settings.json');
+    const realNow = Date.now;
+    let now = 10000, busy = false;
+    const commands = [];
+    const headlights = {
+        status: () => ({ busy, note: '', blocked: '' }),
+        start: () => commands.push('start'),
+        stop: () => commands.push('stop'),
+        checkBMW: () => commands.push('check'),
+        recover: () => commands.push('recover'),
+    };
+    Date.now = () => now;
+    try {
+        const ui = open({ headlights }, dir);
+        const prev = 'strobe-prev-frame', next = 'strobe-next-frame';
+        ui.press('strobe-toggle');
+        assert(!ui.target(prev) && ui.target(next), 'Idle preview can only open the first frame');
+        ui.press('strobe-bmw');
+        assert(ui.captions.includes('Подтвердить запуск'));
+        ui.press(next);
+        assert(ui.captions.includes('Обе включены'));
+        assert(ui.captions.includes('Кадр 1 из 4 · 80 мс'));
+        assert(ui.captions.includes('Запустить фары'), 'Stepping clears physical launch confirmation');
+        assert(!ui.target(prev), 'The first frame cannot go backward');
+        ui.press(next);
+        assert(ui.captions.includes('Обе выключены'));
+        assert(ui.captions.includes('Кадр 2 из 4 · 420 мс'));
+        now += 60000;
+        ui.draw();
+        assert(ui.captions.includes('Кадр 2 из 4 · 420 мс'), 'A manual frame remains selected after playback would have ended');
+        ui.press(next);
+        ui.press(next);
+        assert(ui.captions.includes('Кадр 4 из 4 · 420 мс'));
+        assert(!ui.target(next), 'The last frame cannot loop');
+        ui.press(prev);
+        assert(ui.captions.includes('Кадр 3 из 4 · 80 мс'));
+
+        ui.press('strobe-play');
+        assert(ui.captions.includes('Кадр 1 из 4 · 80 мс'), 'Timed preview restarts at the first frame');
+        now += 320;
+        ui.draw();
+        assert(ui.captions.includes('Кадр 2 из 4 · 420 мс'), 'Timed preview advances automatically');
+        ui.press('strobe-play');
+        assert(!ui.target(prev) && ui.target(next), 'Stopping timed preview restores idle controls');
+        ui.press(next);
+        ui.press(next);
+        busy = true;
+        ui.draw();
+        assert(!ui.target(prev) && !ui.target(next) && !ui.target('strobe-play'), 'Physical activity disables preview controls');
+        busy = false;
+        ui.draw();
+        assert(!ui.target(prev) && ui.target(next), 'Manual preview does not resume after physical activity');
+        assert.deepStrictEqual(commands, [], 'Screen preview never invokes vehicle controls');
+        assert(!fs.existsSync(file), 'Screen preview does not save settings');
+
+        ui.press(next);
+        ui.press(next);
+        ui.press('strobe-mode1');
+        assert(!ui.target(prev) && ui.target(next), 'Changing modes clears the manual preview');
+        ui.press(next);
+        ui.press(next);
+        ui.press('strobe-guide');
+        assert(!ui.target(prev) && !ui.target(next), 'The guide hides frame controls');
+        ui.press('strobe-guide');
+        assert(!ui.target(prev) && ui.target(next), 'Returning from the guide starts with an idle preview');
+    } finally {
+        Date.now = realNow;
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+        fs.rmdirSync(dir);
+    }
 }
 
 function verifyPlayback() {
@@ -552,6 +627,7 @@ async function verifyQueuedTransport() {
 
 try {
     verifyPlayback();
+    verifyFramePreview();
     let ui = open();
     assert(ui.captions.includes('Левая включена'));
     ui.press('section2');

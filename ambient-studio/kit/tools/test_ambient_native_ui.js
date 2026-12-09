@@ -158,6 +158,14 @@ async function verify(screen, output) {
         pressTarget('strobe-toggle');
         await captureSection('strobe');
         assert(!target('strobe-bmw'), 'Physical test is unavailable without a diagnostic provider');
+        assert(!target('strobe-prev-frame'), 'Previous frame is disabled before preview begins');
+        touchTarget('strobe-next-frame');
+        await captureSection('strobe', 'strobe-static-frame');
+        assert(!target('strobe-prev-frame'), 'Previous frame is disabled on the first frame');
+        touchTarget('strobe-next-frame');
+        await waitFor(() => target('strobe-prev-frame'), 'previous static frame in the native focus ring');
+        pressTarget('strobe-prev-frame');
+        await waitFor(() => !target('strobe-prev-frame'), 'return to the first static frame');
         pressTarget('strobe-guide');
         await waitFor(() => target('strobe-default'), 'guide by controller');
         await captureSection('guide');
@@ -168,6 +176,7 @@ async function verify(screen, output) {
         await waitFor(() => target('check-headlights'), 'direct guide entry in diagnostics');
         touchTarget('check-headlights');
         await waitFor(() => target('strobe-default'), 'guide by touch');
+        assert(!target('strobe-prev-frame') && !target('strobe-next-frame'), 'The guide hides frame controls');
         pressTarget('strobe-guide');
         await waitFor(() => target('strobe-play'), 'return to strobe by controller');
         touchTarget('strobe-mode2');
@@ -181,7 +190,8 @@ async function verify(screen, output) {
         touchTarget('section1');
         await waitFor(() => target('preset1'), 'leave strobe');
         touchTarget('section0');
-        await waitFor(() => target('frame0') && !target('strobe-play'), 'strobe disarmed after navigation');
+        await waitFor(() => target('frame0') && !target('strobe-play') &&
+            !target('strobe-prev-frame') && !target('strobe-next-frame'), 'strobe disarmed after navigation');
 
         controller();
         pressTarget('seq1');
