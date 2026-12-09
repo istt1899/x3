@@ -222,6 +222,10 @@
       "mode": "0644"
     },
     {
+      "path": "moscow-city-osm.json",
+      "mode": "0644"
+    },
+    {
       "path": "region-osm.js",
       "mode": "0644"
     },

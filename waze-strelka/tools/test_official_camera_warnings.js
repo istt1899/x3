@@ -55,14 +55,15 @@ function assertOfficialContext(description, expectedId) {
             'Full Russian description must include ' + control);
     });
     var card = renderer.presentation(description);
-    assert.deepStrictEqual(card.controls, description.controls.slice(0, 3));
+    assert.deepStrictEqual(card.controls, ['redlight', 'belt', 'stopline'],
+        'The compact card prioritizes signals, belt and stop line among location-level controls');
     assert.strictEqual(card.extraControls, description.controls.length - 3,
         'Compact card acknowledges further types; complete labels remain in the description');
     assert.strictEqual(card.direction, 'unknown');
     if(description.roadConfirmed===true)assert.strictEqual(card.mode,'Рубеж','Compact card identifies location-scoped controls');
 }
 
-assert.strictEqual(bundle.records.length, 14218, 'Source positions are not a deduplicated count of physical cameras');
+assert.strictEqual(bundle.records.length, 15270, 'Source positions are not a deduplicated count of physical cameras');
 assert.strictEqual(bundle.officialCount, 152);
 assert.deepStrictEqual(bundle.zones, originalZones, 'Official location observations must not invent or modify road corridors');
 assert.strictEqual(bundle.zones.length, 19);
@@ -198,4 +199,4 @@ bundle.records.filter(function (r) { return r.providerId === 'gibdd-official'; }
 });
 assert(!bundle.records.some(function (r) { return /mobile|parking-route/.test(r.id); }), 'Mobile routes are not fixed warnings');
 assert.strictEqual(JSON.stringify(bundle), bundleBytes, 'Guidance/description/rendering must leave source records and road geometry unchanged');
-console.log('PASS synthetic official-data guidance: 14218 source positions, 152 accepted official observations, 3 legal Plehanova approaches, preserved OSM controls/corridors, location-scoped 5-type descriptions (+2 compact-card overflow), honest Popova/new-point nearby notices, 3 quality exclusions and 184 mobile-route exclusions; not an on-car validation');
+console.log('PASS synthetic official-data guidance: 15270 source positions, 152 accepted official observations, 3 legal Plehanova approaches, preserved OSM controls/corridors, location-scoped 5-type descriptions (+2 compact-card overflow), honest Popova/new-point nearby notices, 3 quality exclusions and 184 mobile-route exclusions; not an on-car validation');

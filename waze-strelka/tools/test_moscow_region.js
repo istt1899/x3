@@ -9,7 +9,7 @@ const regionOsm = require(path.join(base, 'region-osm'));
 const osc = require(path.join(base, 'openspeedcam-data'));
 const { createGuidance } = require(path.join(base, 'vehicle-guidance'));
 
-assert.strictEqual(bundle.version, '2026.11.27.1');
+assert.strictEqual(bundle.version, '2026.12.9.1');
 assert(Array.isArray(bundle.regions) && bundle.regions.indexOf('RU-MOW') >= 0, 'the bundle declares the Moscow region');
 assert(bundle.records.length > 10000, 'Moscow coverage is real: ' + bundle.records.length + ' records');
 
@@ -25,10 +25,28 @@ assert.strictEqual(byRegion['RU-KLU'] + byRegion['RU-MOW'] + byRegion['RU-MOS'],
 // The Moscow OSM merge: idempotent and honest about the ledger.
 const moscowSnapshot = regionOsm.load(path.join(base, 'moscow-osm.json'));
 assert.strictEqual(moscowSnapshot.region, 'RU-MOW');
-assert(moscowSnapshot.records.length > 1000, 'Moscow OSM snapshot: ' + moscowSnapshot.records.length);
-const mergedTwice = regionOsm.merge(regionOsm.merge(bundle, moscowSnapshot), moscowSnapshot);
-assert.strictEqual(mergedTwice.records.length, bundle.records.length, 'a second merge adds nothing');
-assert(mergedTwice.regionalSources.length >= bundle.regionalSources.length, 'merge provenance is kept');
+assert.strictEqual(moscowSnapshot.sourceTimestamp, '2026-12-09T00:09:57.000Z');
+assert.strictEqual(moscowSnapshot.records.length, 1369);
+const citySnapshot = regionOsm.load(path.join(base, 'moscow-city-osm.json'));
+assert.strictEqual(citySnapshot.osmRelation, 102269);
+assert.strictEqual(citySnapshot.sourceTimestamp, '2026-12-09T00:11:59.000Z');
+assert.strictEqual(citySnapshot.records.length, 1049);
+assert(citySnapshot.records.every(r => r.inMoscowCity));
+assert.strictEqual(citySnapshot.records.filter(r => r.limitKmh !== null).length, 450);
+const citySpeed = bundle.records.find(r => r.id === 'osm:node:13337909015');
+assert.strictEqual(citySpeed.limitKmh, 80);
+
+assert.deepStrictEqual(bundle.regionalSources.map(s => s.osmRelation), [51490, 102269]);
+assert.strictEqual(regionOsm.mergeBundled(bundle), bundle, 'a second merge adds no rows or provenance');
+const empty = { region: 'RU-KLU', records: [], speedLimitMetadata: { counts: { existingNumeric: 0, unresolved: 0 } } };
+const regionalOnly = regionOsm.mergeBundled(empty);
+assert.deepStrictEqual(empty.speedLimitMetadata.counts, { existingNumeric: 0, unresolved: 0 });
+assert.deepStrictEqual(regionalOnly.speedLimitMetadata.counts, { existingNumeric: 1048, unresolved: 1370 });
+const federal = require(path.join(base,'russia-regional-store'));
+const merged = federal.merge(bundle, require(path.join(base,'russia-camera-baseline.json')).regions);
+assert.strictEqual(merged.records.length, 23912);
+assert.strictEqual(new Set(merged.records.map(r => r.id)).size, merged.records.length);
+assert.strictEqual(merged.records.find(r => r.id === citySpeed.id), citySpeed, 'the newer exact OSM node wins over the federal row');
 
 // Relevance: no neighbouring-region leakage, positions inside the union box,
 // and the OSC snapshot rejects out-of-region points.
@@ -53,8 +71,16 @@ const card = require(path.join(base, 'alert-card'));
 const capture = require(path.join(base, 'capture-data'));
 const describe = info.createDescriber(bundle.records);
 const moscow = new Map(moscowSnapshot.records.map(r => [r.id,r]));
+for (const [id, limit] of [['14391040077',70],['3306193247',null],['6409546985',null]]) {
+    const r = moscow.get('osm:node:' + id);
+    assert.deepStrictEqual(r.controls, ['speed']);
+    assert.strictEqual(r.rawDirection, null);
+    assert.strictEqual(r.limitKmh, limit);
+    assert.strictEqual(display.select(Object.assign({id:r.id},describe(r))).value, limit);
+}
+assert.deepStrictEqual(moscow.get('osm:node:6609034693').position, {lat:55.7968267,lon:37.9662953});
 const visibleReferences = moscowSnapshot.records.filter(r => display.select(Object.assign({id:r.id},describe(r))).scope === 'camera');
-assert.strictEqual(visibleReferences.length,589);
+assert.strictEqual(visibleReferences.length,590);
 assert.strictEqual(moscowSnapshot.records.filter(r => {
     const direction = capture.captureFor(r);
     return direction && direction.source === 'osm-direction';
@@ -63,6 +89,8 @@ moscowSnapshot.records.filter(r => r.cameraLimitConditional).forEach(r => {
     assert.strictEqual(display.select(Object.assign({id:r.id},describe(r))).value,null);
 });
 const research = require(path.join(base,'moscow-road-zones.json'));
+assert.strictEqual(research.sourceTimestamp,moscowSnapshot.sourceTimestamp);
+assert.strictEqual(research.pbfMd5,moscowSnapshot.pbfMd5);
 assert.strictEqual(research.zones.length,35);
 assert.strictEqual(research.zones.filter(z=>z.roadMapLimitSource).length,19);
 for (const z of research.zones) {

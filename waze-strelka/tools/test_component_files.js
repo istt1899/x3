@@ -28,6 +28,6 @@ while (queue.length) {
 // Data files the service reads by default must ship too.
 ['kaluga-speed.json', 'road-zones.json', 'camera-details.json', 'reported-cameras.json', 'enforcement-relations.json',
     'gibdd-kaluga.json', 'official-camera-quality.json', 'speed-limit-data.json', 'openspeedcam-central.json',
-    'moscow-osm.json', 'camera-font.json', 'database-version.json'].forEach(f =>
+    'moscow-osm.json', 'moscow-city-osm.json', 'camera-font.json', 'database-version.json'].forEach(f =>
     assert(shipped.has(f), f + ' must be shipped'));
 console.log('PASS component completeness: every relative require of ' + seen.size + ' native modules and every default data file is shipped in the tool package');

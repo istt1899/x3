@@ -97,7 +97,7 @@ async function extract(file){
         if(e.osmosis_replication_timestamp)header=e;
         if(classifyNode(e))elements.push(e);
         if(e.type==='relation'&&(e.id===RUNTIME.relation||e.tags?.type==='enforcement')){
-            elements.push(e);for(const m of e.members||[])if(m.type==='way'&&(e.id!==REGION_RELATION||['outer','inner'].includes(m.role)))waysWanted.add(m.ref);else if(m.type==='node')nodesWanted.add(m.ref);
+            elements.push(e);for(const m of e.members||[])if(m.type==='way'&&(e.id!==RUNTIME.relation||['outer','inner'].includes(m.role)))waysWanted.add(m.ref);else if(m.type==='node')nodesWanted.add(m.ref);
         }
     }
     if(!header?.osmosis_replication_timestamp)throw Error('PBF replication timestamp missing');
@@ -117,8 +117,12 @@ async function main(){
     const sha=crypto.createHash('sha256'),md5=crypto.createHash('md5');for await(const chunk of fs.createReadStream(input)){sha.update(chunk);md5.update(chunk);}
     const{elements,header}=await extract(input),boundary=boundaryFromElements(elements),metadata={sourceTimestamp:new Date(header.osmosis_replication_timestamp*1000).toISOString(),generatedAt:new Date().toISOString(),inputSha256:sha.digest('hex'),inputMd5:md5.digest('hex'),boundary};
     const snapshot=buildSnapshot(elements,metadata);fs.mkdirSync(out,{recursive:true});
-    fs.writeFileSync(path.join(out,'osm-camera-source.json'),JSON.stringify(snapshot,null,2)+'\n');fs.writeFileSync(path.join(out,'kaluga-boundary.geojson'),JSON.stringify(boundary,null,2)+'\n');
-    const outputs=['osm-camera-source.json','region-boundary.geojson'].map(name=>{const b=fs.readFileSync(path.join(out,name));return{name,size:b.length,sha256:crypto.createHash('sha256').update(b).digest('hex')};});
+    const boundaryName=RUNTIME.region==='RU-KLU'?'kaluga-boundary.geojson':'region-boundary.geojson';
+    const outputs=[['osm-camera-source.json',snapshot],[boundaryName,boundary]].map(([name,value])=>{
+        const bytes=Buffer.from(JSON.stringify(value,null,2)+'\n');
+        fs.writeFileSync(path.join(out,name),bytes);
+        return{name,size:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};
+    });
     const report={source:RUNTIME.sourceUrl,sourceTimestamp:metadata.sourceTimestamp,inputSha256:metadata.inputSha256,inputMd5:metadata.inputMd5,counts:snapshot.counts,outputs};
     fs.writeFileSync(path.join(out,'source-artifacts.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }

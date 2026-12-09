@@ -195,7 +195,7 @@ async function main() {
         assert.strictEqual(frame.state.regionalDatabase.regions.length, 84);
         assert(frame.bytes < 65536, 'Real status must fit the control receive window: ' + frame.bytes);
         assert.strictEqual(frame.state.database.state, 'ready', frame.state.databaseUpdate.message);
-        assert.deepStrictEqual(frame.state.database.nationalOsm, { sourceRecords: 11172, additionalRecords: 9677 });
+        assert.deepStrictEqual(frame.state.database.nationalOsm, { sourceRecords: 11172, additionalRecords: 8642 });
         assert(frame.state.regionalDatabase.regions.some(item => item.region === region && item.count === original.count));
         const camera = original.records.find(r => r[0] === 653112132);
         for (const m of [-205, -180, -155]) {
@@ -246,7 +246,7 @@ async function main() {
         app.tick();
         await regionalCommand('regional-download', 'updated');
         assert.strictEqual(app.state().database.count, countBeforeInstall - 1);
-        assert.deepStrictEqual(app.state().database.nationalOsm, { sourceRecords: 11171, additionalRecords: 9676 });
+        assert.deepStrictEqual(app.state().database.nationalOsm, { sourceRecords: 11171, additionalRecords: 8641 });
         await regionalCommand('regional-rollback', 'rolled-back');
         assert.strictEqual(app.state().database.count, countBeforeInstall);
         console.log('PASS national OSM import, 80 offline packages, one-region update/restart/rollback/recovery, actual official Kaluga evidence and regional warning; socket payload ' + frame.bytes + '/' + activeFrame.bytes + ' bytes');

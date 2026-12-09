@@ -35,6 +35,10 @@ function load(file, fs) {
 function merge(database, snapshot) {
     if (!object(database) || database.region !== 'RU-KLU' || !Array.isArray(database.records)) fail('REGION_DATABASE');
     if (!object(snapshot)) return database;
+    var sources = database.regionalSources || [];
+    if (sources.some(function (source) {
+        return source.providerUrl === snapshot.providerUrl && source.pbfMd5 === snapshot.pbfMd5;
+    })) return database;
     var existing = Object.create(null), added = 0, skipped = 0;
     database.records.forEach(function (r) { existing[r.id] = true; });
     var records = database.records.slice();
@@ -51,18 +55,28 @@ function merge(database, snapshot) {
     // totals honest for the merged regional records (same rule the OSC layer
     // uses: a numeric source limit is existingNumeric, everything else unresolved).
     if (object(database.speedLimitMetadata) && object(database.speedLimitMetadata.counts)) {
-        var counts = database.speedLimitMetadata.counts;
+        var counts = Object.assign({}, database.speedLimitMetadata.counts);
         if (Number.isInteger(counts.unresolved) && Number.isInteger(counts.existingNumeric)) {
             var addedRecords = records.slice(database.records.length);
             counts.unresolved += addedRecords.filter(function (r) { return r.limitKmh == null; }).length;
             counts.existingNumeric += addedRecords.filter(function (r) { return r.limitKmh != null; }).length;
+            result.speedLimitMetadata = Object.assign({}, database.speedLimitMetadata, { counts: counts });
         }
     }
-    result.regionalSources = (database.regionalSources || []).concat([{
+    result.regionalSources = sources.concat([{
         region: snapshot.region, sourceTimestamp: snapshot.sourceTimestamp || null,
         providerUrl: snapshot.providerUrl, pbfMd5: snapshot.pbfMd5,
+        osmRelation: snapshot.osmRelation,
         records: added, alreadyPresent: skipped }]);
     return result;
 }
 
-module.exports = { load: load, merge: merge, REGIONS: REGIONS };
+function mergeBundled(database, options) {
+    options = options || {};
+    var path = require('path');
+    var oblast = load(options.moscowOsm || path.join(__dirname, 'moscow-osm.json'));
+    var city = load(options.moscowCityOsm || path.join(__dirname, 'moscow-city-osm.json'));
+    return merge(merge(database, oblast), city);
+}
+
+module.exports = { load: load, merge: merge, mergeBundled: mergeBundled, REGIONS: REGIONS };

@@ -2,15 +2,16 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {createOSMStream} from 'osm-pbf-parser-node';
 
-const [pbf, output] = process.argv.slice(2);
-if (!pbf || !output) throw Error('Usage: node tools/build-moscow-road-zones.mjs PBF OUTPUT');
-const sourceTimestamp = '2026-11-27T00:09:02.000Z';
-const pbfMd5 = '21c7ad098ac91721c6e5d303d5261c97';
+const [pbf, output, snapshotPath] = process.argv.slice(2);
+if (!pbf || !output) throw Error('Usage: node tools/build-moscow-road-zones.mjs PBF OUTPUT [MOSCOW_CAMERA_SNAPSHOT]');
+const snapshot = JSON.parse(fs.readFileSync(snapshotPath || new URL('../native/marku-kaluga-cameras/files/moscow-osm.json', import.meta.url)));
+const { sourceTimestamp, pbfMd5 } = snapshot;
+if (snapshot.region !== 'RU-MOW' || !Number.isFinite(Date.parse(sourceTimestamp)) ||
+    !/^[a-f0-9]{32}$/.test(pbfMd5 || '')) throw Error('Invalid Moscow source metadata');
 const digest = crypto.createHash('md5');
 for await (const chunk of fs.createReadStream(pbf)) digest.update(chunk);
 if (digest.digest('hex') !== pbfMd5) throw Error('Unexpected Moscow PBF checksum');
 
-const snapshot = JSON.parse(fs.readFileSync(new URL('../native/marku-kaluga-cameras/files/moscow-osm.json', import.meta.url)));
 const eligible = snapshot.records.filter(r => r.controls.includes('speed') &&
     typeof r.rawDirection === 'string' && /^\d{1,3}$/.test(r.rawDirection) && Number(r.rawDirection) <= 360);
 const byNode = new Map(eligible.map(r => [Number(r.id.split(':').pop()), r]));

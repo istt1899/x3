@@ -24,6 +24,10 @@ assert.strictEqual(rel.source, 'osm-relation');
 assert.strictEqual(rel.flowDeg, 90, 'from→to east gives a 90° monitored flow');
 assert.strictEqual(rel.facingDeg, 270, 'lens assumed against the flow and marked unverified');
 assert.strictEqual(rel.verified, false);
+const oppositeFlow = { id: 10391682, members: r.enforcementRelations[0].members.map(member =>
+    Object.assign({}, member, {role: member.role === 'from' ? 'to' : 'from'})) };
+assert.strictEqual(capture.captureFor(Object.assign({}, r, {enforcementRelations: [r.enforcementRelations[0], oppositeFlow]})),
+    null, 'different monitored flows at a point must not produce an arbitrary direction');
 // Junction relation with several from members is ambiguous: no direction.
 r.enforcementRelations[0].members.push({ type: 'node', ref: 3, role: 'from', position: { lat: 54.001, lon: 36 } });
 assert.strictEqual(capture.captureFor(r), null, 'a junction-wide relation yields no direction');
@@ -64,9 +68,9 @@ assert.strictEqual(described.capture.source, 'osm-direction');
 
 // --- rebuilt coverage on the shipped bundle --------------------------------
 const bundle = require('./build-camera-database').bundle();
-assert.strictEqual(bundle.version, '2026.11.27.1', 'the rebuilt database carries the new version');
+assert.strictEqual(bundle.version, '2026.12.9.1', 'the rebuilt database carries the new version');
 const cov = require(path.join(base, 'database-coverage')).summarize(bundle.records, bundle.zones);
-assert.strictEqual(cov.sourceRecords, 14218);
+assert.strictEqual(cov.sourceRecords, 15270);
 assert(cov.facingKnown > 100, 'facingKnown grew far beyond the old OSM-only 20: ' + cov.facingKnown);
 assert(cov.captureSideKnown >= 150, 'captureSideKnown grew beyond the old 0: ' + cov.captureSideKnown);
 const oscRecord = bundle.records.find(x => x.id === 'osc:619c87ee2aff727eb541eb5b');

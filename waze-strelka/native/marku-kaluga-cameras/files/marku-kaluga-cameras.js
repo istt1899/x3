@@ -169,7 +169,7 @@ function start(options) {
       database = require('./speed-limits').augment(database,JSON.parse(fs.readFileSync(options.speedLimitData || path.join(__dirname,'speed-limit-data.json'),'utf8')));
       database = require('./openspeedcam-data').augment(database,
         JSON.parse(fs.readFileSync(options.openSpeedcamSnapshot || path.join(__dirname, 'openspeedcam-central.json'), 'utf8')));
-      database = require('./region-osm').merge(database, require('./region-osm').load(options.moscowOsm || path.join(__dirname, 'moscow-osm.json')));
+      database = require('./region-osm').mergeBundled(database, options);
       database = require('./capture-data').augment(database);
       state.sourceAssembly.state = 'complete';
     } catch (sourceError) {
@@ -278,7 +278,7 @@ function start(options) {
   activateDatabase = function (bundle) {
     // Stored bundles from before 0.9.0 predate the Moscow merge and the
     // capture field: derive both. The merge is idempotent.
-    try { bundle = require('./region-osm').merge(bundle, require('./region-osm').load(path.join(__dirname, 'moscow-osm.json'))); } catch (ignored) {}
+    try { bundle = require('./region-osm').mergeBundled(bundle, options); } catch (ignored) {}
     var domestic = require('./capture-data').augment(bundle);
     var working = regionalStore ? regionalData.merge(domestic, regionalStore.current()) : domestic;
     activateDatabaseBase(speedcamPrivate.merge(working, speedcamLayer));
