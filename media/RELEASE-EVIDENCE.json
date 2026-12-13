@@ -47,7 +47,7 @@
   },
   "store_catalogs": {
     "istt1899/x3": {
-      "sha256": "da85ca169481c3979a62376518605b1b853cc030af1b752a699012a45e900719"
+      "sha256": "3c36e7b16f1917f2d5ee80dede4731e0c6421db6e03dc10625e170ef0f330168"
     },
     "istt1899/ridetube": {
       "sha256": "0a398ba82736ac674782a2781e75c5fe59b7dc060ea010786e72e90f3b93deb4"
@@ -576,7 +576,7 @@
     "package_release": "waze-strelka-0.13.20",
     "package_commit": "a23dd7226f33b6b361fa247af2cdd532dc944959",
     "previous_catalog_sha256": "c71ac169d500e88fd26118ba3023eee49de68e9af285200aa8f192a98acfb8b1",
-    "catalog_sha256": "da85ca169481c3979a62376518605b1b853cc030af1b752a699012a45e900719",
+    "catalog_sha256": "3c36e7b16f1917f2d5ee80dede4731e0c6421db6e03dc10625e170ef0f330168",
     "updated_components": {
       "marku_kaluga_cameras": "0.13.20"
     },
