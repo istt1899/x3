@@ -36,6 +36,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
     let speed, speedAt, operation = null, nextStart = 0;
     let note = '', detail = '', profile = '', modules = '', recovery = null, returned = false, fault = false;
     let canLearnFlm = false;
+    let readyPath = null, prepared = false;
     const gears = new Map();
     const routes = [TIMED, DIRECT, ...OUTPUTS];
     const pending = loadPending();
@@ -95,7 +96,12 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         stopIfBlocked();
     }
 
-    const clearGear = () => { gears.clear(); stopIfBlocked(); };
+    const clearGear = () => {
+        gears.clear();
+        readyPath = null;
+        prepared = false;
+        stopIfBlocked();
+    };
 
     function check(run) {
         stopIfBlocked();
@@ -169,6 +175,18 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         if (program.fog) return { unknown: first === null };
         // A body module answering a status read does not prove that it drives
         // the beams. Check both headlight modules before a discrete BDC output.
+        if (!run.checking && OUTPUTS.includes(readyPath)) {
+            const status = await request(0x22, readyPath.status, run);
+            if (accepted(status, 0x22) && status.length > 3 + BEAMS[1] && first === false) {
+                return { path: readyPath };
+            }
+            readyPath = null;
+        }
+        if (!run.checking && readyPath === DIRECT && flm02.valid(loadFlm())) {
+            // readFlm will verify both sides and their off state again.
+            canLearnFlm = true;
+            return { modules: true };
+        }
         modules = await identifyHeadlights(run);
         check(run);
         let fallback = { modules: true };
@@ -396,9 +414,18 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         catch (error) { log.warn('strobe hold: ' + error.message); }
     }
 
+    // Ambient Config findStrobe: preflight with reads only once per wake.
+    // Keep no pending gesture, light command or cached state across a sleep.
+    function prepare() {
+        if (prepared || operation || recovery || blocked()) return;
+        prepared = true;
+        return checkBMW();
+    }
+
     async function checkBMW() {
         if (operation || blocked() || recovery) return;
         const run = begin('Проверяю блоки BMW…');
+        readyPath = null;
         run.checking = true;
         run.until += 30000;
         canLearnFlm = false;
@@ -407,6 +434,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             await hold(true);
             const { path, unknown } = await probe(run, { mode: 0, fog: false });
             check(run);
+            readyPath = canLearnFlm ? DIRECT : path || null;
             profile = path ? path.label : '';
             if (canLearnFlm) {
                 note = flm02.valid(loadFlm()) ? 'Дальний FLM02 запомнен · выберите «Дальний свет»' :
@@ -525,6 +553,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
                 path = DIRECT;
                 profile = path.label;
                 if (!flm02.valid(learned)) {
+                    fault = true;
                     note = 'Откройте «Как включить» и нажмите «Запомнить дальний»';
                     detail = 'STB-LEARN';
                     return;
@@ -554,6 +583,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
                 return;
             }
             profile = path.label;
+            if (beamSignal() === true) throw new Error('Выключите штатный дальний свет');
             stage = ['STB-SESSION', 'BMW не открыла сеанс управления фарами'];
             note = 'Подключаюсь к блоку фар BMW…';
             for (const target of path.direct ? flm02.targets : [BDC]) {
@@ -567,7 +597,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             else await flash(run, path, program);
         } catch (error) {
             if (error === FINISHED && run.flashed) note = 'Цикл фар завершён';
-            else reportError(error, run, stage);
+            else { readyPath = null; reportError(error, run, stage); }
         } finally {
             if (sessions.size) {
                 run.restoring = true;
@@ -580,7 +610,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
     }
 
     return {
-        updateSpeed, updateGear, clearGear, start, stop, checkBMW, recover, learnFlm,
+        updateSpeed, updateGear, clearGear, start, stop, checkBMW, prepare, recover, learnFlm,
         stopManual: () => { if (operation && operation.source !== 'lever') stop(); },
         screenMode: () => { note = 'Выберите режим фар вместо светового шоу'; detail = 'STB-PRESET'; },
         status: () => ({

@@ -19,7 +19,10 @@ class Peripheral extends EventEmitter {
     start() { return this; }
     hold() {}
     away(v) { this._away = v; }
-    init() { return { available: true }; }
+    init() { return { available: true, physical: async (target, sid, data) => {
+        assert.strictEqual(sid, 0x22);
+        return [0x62, ...data];
+    } }; }
 }
 const mock = {
     './kit/mgu': { run: impl => { background = impl.background; } },
@@ -70,6 +73,8 @@ async function verify() {
     assert.strictEqual(attempts, 2);
     const first = h.statusGearboxDrive;
     park(first);
+    speed();
+    await flush();
     gesture(stale);
     assert.strictEqual(calls.length, 0);
     gesture();
@@ -84,13 +89,27 @@ async function verify() {
     gesture();
     assert.strictEqual(calls.length, 1, 'No stale P after wake');
     park(h.statusGearboxDrive);
+    speed();
+    await flush();
     gesture();
     assert.strictEqual(calls.length, 2);
     saved.set('studioLever', false);
     await boot();
     park(h.statusGearboxDrive);
+    speed();
+    await flush();
     gesture();
     assert.strictEqual(calls.length, 2, 'Disarmed setting survives another cold start');
+    let retry, count = 0;
+    const { vehicleWatch } = require(path.join(stage, 'source/javascript/strobe-lever'));
+    global.setTimeout = (fn, ms) => { if (ms === 30000) retry = fn; else setImmediate(fn); };
+    const delayed = vehicleWatch({ watch: async () => ++count < 5 ? { error: 'asleep' } : {} },
+        'delayed', {}, log, { onAvailability() {} });
+    await delayed.restart();
+    assert.strictEqual(count, 4);
+    retry();
+    await flush();
+    assert.strictEqual(count, 5);
     console.log('Packaged background: cold boot, retry, sleep, restored selector, stale events, disarm passed');
 }
 verify().catch(e => { console.error(e); process.exitCode = 1; }).then(() => {

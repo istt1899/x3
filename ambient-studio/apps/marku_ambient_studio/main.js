@@ -30,7 +30,7 @@ const { Control } = require('./control');
 const { Others } = require('./others');
 const { lightStudio } = require('./light-studio');
 const { headlightTest } = require('./headlight-test');
-const { vehicleWatch, watchLever } = require('./strobe-lever');
+const { vehicleWatch, watchLever, strobePrefs, key: leverKey } = require('./strobe-lever');
 const flm02 = require('./flm02');
 const { previewCabin } = require('./preview-cabin');
 const { t: translate } = require('./kit/i18n');
@@ -186,6 +186,9 @@ async function background(bg) {
         statusCarSpeed2: (v, sampledAt) => {
             const k = v && v.speedVehicleCentreOfGravity;
             headlights.updateSpeed(k, sampledAt);
+            if (k === 0 && settings.get(leverKey) === true && strobePrefs(settings).mode !== 3) {
+                void headlights.prepare();
+            }
             if (typeof k === 'number' && k !== 65535 && k * 0.015625 > 1 && k * 0.015625 < 400) active();
         },
     }, log, { pollMs: 1000, onAvailability: (online) => { if (!online) headlights.updateSpeed(null); } }).restart()

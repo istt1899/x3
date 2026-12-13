@@ -61,8 +61,9 @@ const key = 'studioLever';
 // The native watch can resolve with an error when the provider is still
 // starting. Retire a failed generation before retrying. Never replay a gesture.
 function vehicleWatch(signals, iface, handlers, log, opts) {
-    let generation = 0, current = null, pending = Promise.resolve();
+    let generation = 0, current = null, pending = Promise.resolve(), retry;
     function restart() {
+        clearTimeout(retry);
         const id = ++generation;
         opts.onAvailability(false);
         pending = pending.then(async () => {
@@ -85,7 +86,12 @@ function vehicleWatch(signals, iface, handlers, log, opts) {
                 opts.onAvailability(false);
                 if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1000 << attempt));
             }
-            if (id === generation) log.warn('strobe: no subscription for ' + iface);
+            if (id === generation) {
+                log.warn('strobe: retrying subscription for ' + iface);
+                retry = setTimeout(() => {
+                    if (id === generation) restart().catch(e => log.warn('strobe: ' + e.message));
+                }, 30000);
+            }
         });
         return pending;
     }

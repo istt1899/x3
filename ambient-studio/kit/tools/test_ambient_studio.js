@@ -375,6 +375,24 @@ async function verifyHardware() {
         await delayed.test.start({ ...program, source: 'lever' });
         assert(delayed.calls.some(acceptTimed) && !delayed.calls.some(([sid]) => sid === 0x2F));
     }
+    const ready = rig({ controller: 'g05' });
+    ready.parked();
+    await ready.test.prepare();
+    const warmed = ready.calls.length;
+    await ready.test.prepare();
+    assert(warmed && ready.calls.length === warmed && ready.calls.every(([sid]) => sid === 0x22));
+    await ready.test.start({ mode: 0, source: 'lever' });
+    assert(ready.addresses.slice(warmed).every(id => id === 0x40));
+    assert(ready.calls.some(([sid]) => sid === 0x2F));
+    ready.test.clearGear();
+    ready.parked();
+    const wake = ready.calls.length;
+    await ready.test.prepare();
+    assert(ready.addresses.slice(wake).includes(0x44));
+    const highOn = rig({ beamSignal: () => true });
+    highOn.parked();
+    await highOn.test.start(program);
+    assert(highOn.calls.every(([sid]) => sid === 0x22));
     let initial = true;
     const lastRead = rig({ controller: 'dual', onRequest: (sid, data) => {
         if (sid === 0x22 && data[0] === 0xD5 && initial) { initial = false; return [0x7F, sid, 0x31]; }
