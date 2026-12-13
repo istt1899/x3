@@ -222,6 +222,8 @@ class WazeClusterApp extends OnlineApp {
         this._atlasStackForeground = null;
         this._pendingTile = null;
         this._screenStarting = false;
+        this._deferPages = false;
+        this._waitForScreen = null;
         this._headless = false;
         this._registeredTile = null;
         this._entryMapFailed = false;
@@ -290,7 +292,10 @@ class WazeClusterApp extends OnlineApp {
         this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
         this.on('changeVisibility', (data) => {
             if (!data) return;
-            if (isTrue(data.visible) && this._headless && this._pendingTile) {
+            if (isTrue(data.visible) && data.reason === 'ENTRY_POINT' && !this._visible) {
+                const description = this._tileDescription();
+                this._onEntryPointExecute(this._registeredTile || (description && description.uuid));
+            } else if (isTrue(data.visible) && this._headless && this._pendingTile) {
                 this._onEntryPointExecute(this._pendingTile);
             } else if (isTrue(data.visible) && this._atlasResumeSurface) {
                 this._sawForeground = true;
@@ -325,13 +330,40 @@ class WazeClusterApp extends OnlineApp {
             this._headless = true;
             this._screenStarting = true;
             this._atlasExit = true;
-            return Promise.resolve(this.initialized()).then(() => {
+            if (this._startedForeground() && !this._pendingTile) {
+                const tile = this._tileDescription();
+                this._pendingTile = tile && tile.uuid;
+            }
+            return this._startupStep('background ready', () => this.initialized())
+                .catch(err => logger.warn(err.message)).then(() => {
                 this._screenStarting = false;
                 this._syncActivity();
                 if (this._pendingTile) this._onEntryPointExecute(this._pendingTile);
             });
         }
         return this._prepareScreen(true);
+    }
+
+    _tileDescription() {
+        const app = this.appDescription && this.appDescription.application;
+        return app && app.entryPoints && app.entryPoints[0];
+    }
+
+    // ID7 reserves only a short window for the tile. Bound each SDK call
+    // independently. Never attach a second continuation to a late reply.
+    _startupStep(label, call, ms) {
+        let timer, result;
+        try { result = call(); } catch (error) { return Promise.reject(error); }
+        const timeout = new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('Strelka timeout: ' + label)), ms || 1100);
+        });
+        return Promise.race([result, timeout]).then(value => {
+            clearTimeout(timer);
+            return value;
+        }, error => {
+            clearTimeout(timer);
+            throw error;
+        });
     }
 
     _prepareScreen(initial) {
@@ -341,16 +373,26 @@ class WazeClusterApp extends OnlineApp {
         // getByName populates _rhmiStates synchronously. An early tile tap
         // still needs to wait for mapping, availability and SDK readiness.
         this._screenStarting = true;
+        this._deferPages = true;
         return Promise.resolve()
             .then(() => this._setupRhmi())
             .then(() => this._setupLanguage())
             .then(() => this._registerEntryPoints())
+            .catch(error => {
+                if (!this._rhmiStates.trip || !this._screenBound) throw error;
+                this._entryMapFailed = true;
+                const tile = this._tileDescription();
+                this._registeredTile = tile && tile.uuid;
+                logger.warn('Strelka direct entry: ' + error.message);
+            })
             .then(() => {
                 if (!initial) return;
                 if (this._pendingTile || (foregroundStart && this._atlasGeneration === startGeneration && !this._atlasExit)) {
-                    this.registerActive();
+                    Promise.resolve().then(() => this.registerActive())
+                        .catch(() => logger.warn('Strelka foreground report failed'));
                 }
-                return this.initialized();
+                return this._startupStep('ready', () => this.initialized())
+                    .catch(error => logger.warn('Strelka ready: ' + error.message));
             })
             .then(() => {
                 this._headless = this._screenStarting = false;
@@ -370,7 +412,11 @@ class WazeClusterApp extends OnlineApp {
                 if (uuid) this._onEntryPointExecute(uuid);
                 else if (!this._atlasSurface) this._atlasVisible('trip', false, true, true);
             })
-            .then(() => this._syncActivity());
+            .then(() => this._syncActivity())
+            .catch(error => {
+                this._screenStarting = false;
+                throw error;
+            });
     }
 
     _startedForeground() {
@@ -679,6 +725,7 @@ class WazeClusterApp extends OnlineApp {
                 .forEach(name=>fs.unlinkSync(path.join(this._atlasResources,name)));
         } catch(error) { if(error.code!=='ENOENT')logger.warn('Atlas resources: '+error.message); }
         return Promise.resolve().then(() => {
+            this._screenBound = true;
             logger.info(`page ready: ${names.length} components found`);
             this._render();
             this._renderLogs();
@@ -834,9 +881,11 @@ class WazeClusterApp extends OnlineApp {
             return Promise.reject(new Error('no entry point handed over by the manager'));
         }
         const description = ours.getDescription();
-        return ours.init()
+        this._registeredTile = description.uuid;
+        return this._startupStep('tile init', () => ours.init())
             .then(() => Promise.resolve()
-                .then(() => this.rhmiApplication.mapEntryState(description.uuid, this._rhmiStates.trip))
+                .then(() => this._startupStep('tile mapping', () =>
+                    this.rhmiApplication.mapEntryState(description.uuid, this._rhmiStates.trip)))
                 .catch(err => {
                     // Older SDKs can still open the named RHMI state directly.
                     this._entryMapFailed = true;
@@ -844,7 +893,7 @@ class WazeClusterApp extends OnlineApp {
                 }))
             // Keep the manager's persistent title and icon. App-local
             // bundles disappear on exit and must not gate a tile launch.
-            .then(() => ours.setAvailability('ENABLED'))
+            .then(() => this._startupStep('tile enabled', () => ours.setAvailability('ENABLED')))
             .then(() => {
                 this._registeredTile = description.uuid;
                 logger.info(`entry point ${description.name} ENABLED`);
@@ -855,7 +904,20 @@ class WazeClusterApp extends OnlineApp {
         if (this._shutdownPromise || !uuid) return Promise.resolve();
         if (this._screenStarting || this._headless || !this._rhmiStates.trip) {
             this._pendingTile = uuid;
+            if (this._headless && !this._screenStarting && !this.rhmiApplication && !this._waitForScreen) {
+                // In a background process the screen may arrive just after the tap.
+                let remaining = 30;
+                this._waitForScreen = setInterval(() => {
+                    if (!this.rhmiApplication && --remaining > 0) return;
+                    if (this._waitForScreen) clearInterval(this._waitForScreen);
+                    this._waitForScreen = null;
+                    if (this.rhmiApplication && this._pendingTile) this._onEntryPointExecute(this._pendingTile);
+                    else { this._pendingTile = null; logger.warn('Strelka timeout: no RHMI'); }
+                }, 100);
+            }
             if (this._headless && !this._screenStarting && this.rhmiApplication) {
+                if (this._waitForScreen) clearInterval(this._waitForScreen);
+                this._waitForScreen = null;
                 return this._prepareScreen(false)
                     .catch(err => logger.error('late RHMI: ' + (err && err.message)));
             }
@@ -883,20 +945,17 @@ class WazeClusterApp extends OnlineApp {
         this._pages = this._emptyPages();
         this._logs.close();
         this._cancelCameraHold('ENTRY_POINT');
-        // A tile execution is a foreground request. Populate the mapped
-        // page even when the manager's OPEN response or visibility event is late.
-        this._atlasVisible('trip', false, true, true);
-        return Promise.resolve()
-            .then(() => {
-                if (!canOpen()) return;
-                if (this._entryMapFailed) return this.rhmiApplication.openState(PAGE_STATES.trip);
-                return this.rhmiApplication.openEntryState(uuid);
-            })
-            .catch(error => {
-                logger.warn('openEntryState: ' + (error && error.message));
-                if (!this._entryMapFailed && canOpen() && !entry.nativeVisible) {
-                    return this.rhmiApplication.openState(PAGE_STATES.trip);
-                }
+        // Dispatch OPEN before any widget writes, graphics claim or map IPC.
+        // A synchronous visible event may already have populated the page.
+        const direct = this._entryMapFailed;
+        const openHome = () => this._startupStep('home', () =>
+            this.rhmiApplication.openState(PAGE_STATES.trip), 1800);
+        const opened = direct ? openHome() : this._startupStep('open tile', () =>
+            this.rhmiApplication.openEntryState(uuid), 1800);
+        if (!entry.nativeVisible && !entry.cancelled) this._atlasVisible('trip', false, true, true);
+        return opened.catch(error => {
+                logger.warn('Strelka OPEN: ' + (error && error.message));
+                if (!direct && canOpen() && !entry.nativeVisible) return openHome();
             })
             .catch(error => logger.warn('Mayak home: ' + (error && error.message)))
             .then(() => {
@@ -948,6 +1007,16 @@ class WazeClusterApp extends OnlineApp {
             if (page === 'trip' || page === 'cameraDetail') this._renderTrip();
             if (page === 'regions') this._renderRegions();
             if (page !== 'trip') this._renderAtlas();
+            if (this._deferPages) {
+                this._deferPages = false;
+                // Home and its native controls go first, even without the renderer.
+                Promise.resolve().then(() => {
+                    if (this._shuttingDown) return;
+                    this._render();
+                    this._renderLogs();
+                    this._renderCameras();
+                }).catch(error => logger.warn('Strelka secondary controls: ' + error.message));
+            }
         } else if (!Object.keys(this._pages).some(key=>this._pages[key])) {
             this._hideTimer = setTimeout(() => {
                 this._hideTimer = null;
@@ -967,6 +1036,8 @@ class WazeClusterApp extends OnlineApp {
             this._hideTimer = null;
         }
         if (!visible) {
+            if (this._waitForScreen) clearInterval(this._waitForScreen);
+            this._waitForScreen = null;
             this._pendingTile = null;
             this._atlasGeneration++;
             this._atlasRequested = null;
@@ -1100,6 +1171,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _render() {
+        if (this._deferPages) return;
         if (!this._state || this._shutdownPromise) {
             return;
         }
@@ -1526,6 +1598,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _renderCameras() {
+        if (this._deferPages) return;
         this._observeAppClock();
         if (!this._cameraState || this._shutdownPromise) return;
         this._renderTrip();
@@ -2329,6 +2402,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _renderLogs() {
+        if (this._deferPages) return;
         if (!this._logsState || this._shutdownPromise) {
             return;
         }
@@ -2408,6 +2482,9 @@ class WazeClusterApp extends OnlineApp {
         }
         logger.info(`robertn_waze_cluster shutdown: ${JSON.stringify(reason)}`);
         this._shuttingDown = true;
+        if (this._waitForScreen) clearInterval(this._waitForScreen);
+        this._waitForScreen = null;
+        this._pendingTile = null;
         this._stopAtlasPreview(true);
         this._parking.stop();
         this._atlasStage.close();

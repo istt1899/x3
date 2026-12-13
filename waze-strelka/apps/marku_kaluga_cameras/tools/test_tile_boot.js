@@ -77,9 +77,80 @@ async function boot(mode) {
     } finally { release(); app._atlasStage.close(); h.close(); }
 }
 
+// Keep these concurrent so each scenario runs with the production timeouts.
+async function stalled(stage) {
+    const h = create(), app = h.app, rhmi = h.rhmi;
+    delete app._render;
+    delete app._renderLogs;
+    app._atlasStage.driver = {available: () => false};
+    app.getAppId = () => h.manifest.id;
+    app._profiles.start = app._gpsBridge.start = app._speedBridge.start = () => {};
+    app._navigationBridge.start = app._holdBridge.start = app._gongPlayer.probe = () => {};
+    app._setupLanguage = () => {};
+    app.appDescription = require('../' + h.manifest.tree + '/rhmiData/application.json');
+    const tile = app.appDescription.application.entryPoints[0];
+    const late = stage === 'late-rhmi', hidden = stage === 'hidden', wake = stage === 'wake';
+    app.startReason = late || wake ? 'BACKGROUND' : 'ENTRY_POINT';
+    const calls = [];
+    let release, writes = 0, firstOpen;
+    const pending = new Promise(resolve => { release = resolve; });
+    const step = name => {
+        calls.push(name);
+        return stage === name || (hidden && name === 'open') ? pending : Promise.resolve();
+    };
+    Object.keys(h.byName).forEach(name => {
+        const widget = h.byName[name];
+        ['setValue','setProperty','setEnabled','setVisible','updateResources'].forEach(method => {
+            const original = widget[method];
+            if (original) widget[method] = function() { writes++; return original.apply(this, arguments); };
+        });
+    });
+    app.getEntryPoints = () => [{
+        getDescription: () => tile, init: () => step('init'), setAvailability: () => step('available')
+    }];
+    rhmi.mapEntryState = () => step('map');
+    app.initialized = () => step('ready');
+    const enter = rhmi.openState;
+    rhmi.openState = name => {
+        if (firstOpen === undefined) firstOpen = writes;
+        return enter(name);
+    };
+    rhmi.openEntryState = () => {
+        firstOpen = writes;
+        if (stage === 'open' || hidden) return step('open');
+        return enter(HOME);
+    };
+    try {
+        if (late) app.rhmiApplication = null;
+        const booting = app._appInitialized();
+        await tick();
+        if (hidden) app.emit('changeVisibility', {visible:false});
+        if (wake) app.emit('changeVisibility', {visible:true,reason:'ENTRY_POINT'});
+        if (late) {
+            app.emit('entryPointExecute', tile.uuid);
+            app.rhmiApplication = rhmi;
+        }
+        await new Promise(resolve => setTimeout(resolve, 2450));
+        assert(calls.includes('ready') && !app._screenStarting, stage + ' blocked startup');
+        assert.strictEqual(firstOpen, 0, stage + ' widget traffic preceded OPEN');
+        assert.deepStrictEqual(rhmi.opened, hidden ? [] : [HOME], stage);
+        release();
+        await booting;
+        await tick();
+        assert.deepStrictEqual(rhmi.opened, hidden ? [] : [HOME], 'late reply ' + stage);
+        if (!hidden) {
+            assert(writes > 0 && h.byName.atlasSection13.visible);
+            await app._atlasAction('tripCamera');
+            assert.strictEqual(app._shownPage, 'cameraDetail');
+        }
+        console.log('PASS bounded startup', stage);
+    } finally { release(); app._atlasStage.close(); h.close(); }
+}
+
 (async () => {
+    await Promise.all(['init','map','available','ready','open','hidden','late-rhmi','wake'].map(stalled));
     for (const mode of ['no-uuid','early','cancel','late-screen','mapping-error']) {
         try { await boot(mode); console.log('PASS tile startup', mode); }
         catch (err) { console.error(mode, err); process.exitCode = 1; }
     }
-})();
+})().catch(err => { console.error(err); process.exitCode = 1; });
