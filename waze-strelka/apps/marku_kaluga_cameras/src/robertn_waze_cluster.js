@@ -221,6 +221,10 @@ class WazeClusterApp extends OnlineApp {
         this._atlasGeneration = 0;
         this._atlasStackForeground = null;
         this._pendingTile = null;
+        this._screenStarting = false;
+        this._headless = false;
+        this._registeredTile = null;
+        this._entryMapFailed = false;
         this._atlasScale = new CenterScale();
         this._atlasGeoMap = atlasGeoMap.createMap();
         this._atlasPanels = {};
@@ -286,7 +290,9 @@ class WazeClusterApp extends OnlineApp {
         this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
         this.on('changeVisibility', (data) => {
             if (!data) return;
-            if (isTrue(data.visible) && this._atlasResumeSurface) {
+            if (isTrue(data.visible) && this._headless && this._pendingTile) {
+                this._onEntryPointExecute(this._pendingTile);
+            } else if (isTrue(data.visible) && this._atlasResumeSurface) {
                 this._sawForeground = true;
                 this._setVisible(true);
             } else if (data.visible === false) {
@@ -315,41 +321,55 @@ class WazeClusterApp extends OnlineApp {
         Promise.resolve().then(() => { this._gpsBridge.start(); this._speedBridge.start(); this._navigationBridge.start(); this._holdBridge.start(); }).catch(() => logger.warn('BMW context bridge start failed'));
         Promise.resolve().then(() => this._gongPlayer.probe()).catch(() => logger.warn('BMW gong probe failed'));
         if (!this.rhmiApplication) {
-            logger.info('no RhmiApplication for this start reason; initializing without a screen');
-            return Promise.resolve(this.initialized()).then(() => this._syncActivity());
+            logger.info('starting without RHMI; wait for an explicit tile request');
+            this._headless = true;
+            this._screenStarting = true;
+            this._atlasExit = true;
+            return Promise.resolve(this.initialized()).then(() => {
+                this._screenStarting = false;
+                this._syncActivity();
+                if (this._pendingTile) this._onEntryPointExecute(this._pendingTile);
+            });
         }
-        const foregroundStart = this._startedForeground();
+        return this._prepareScreen(true);
+    }
+
+    _prepareScreen(initial) {
+        const foregroundStart = initial && this._startedForeground();
         const startGeneration = this._atlasGeneration;
         if (!foregroundStart && !this._visible) this._atlasExit = true;
-        return this._setupRhmi()
+        // getByName populates _rhmiStates synchronously. An early tile tap
+        // still needs to wait for mapping, availability and SDK readiness.
+        this._screenStarting = true;
+        return Promise.resolve()
+            .then(() => this._setupRhmi())
             .then(() => this._setupLanguage())
             .then(() => this._registerEntryPoints())
             .then(() => {
-                // A foreground start declares itself ACTIVE before initialized()
-                // reports the first app status, so the manager keeps it running.
-                if (foregroundStart && this._atlasGeneration === startGeneration && !this._atlasExit) {
+                if (!initial) return;
+                if (this._pendingTile || (foregroundStart && this._atlasGeneration === startGeneration && !this._atlasExit)) {
                     this.registerActive();
                 }
                 return this.initialized();
             })
             .then(() => {
-                if (this._atlasGeneration !== startGeneration) return;
+                this._headless = this._screenStarting = false;
+                if (this._shutdownPromise) return;
                 const tile = this._pendingTile;
                 this._pendingTile = null;
                 if (tile) {
                     this._onEntryPointExecute(tile);
                     return;
                 }
-                if (!foregroundStart || this._atlasExit) return;
-                this._sawForeground = true;
-                this._setVisible(true);
+                if (!foregroundStart || this._atlasGeneration !== startGeneration || this._atlasExit) return;
                 const lastUuid = this.getLastExecutedEntryPointUuid &&
                     this.getLastExecutedEntryPointUuid();
-                if (lastUuid) this._onEntryPointExecute(lastUuid);
+                // Some ID7 starts only specify ENTRY_POINT. Use our mapped
+                // tile so the native state actually opens without a GPU layer.
+                const uuid = lastUuid || this._registeredTile;
+                if (uuid) this._onEntryPointExecute(uuid);
                 else if (!this._atlasSurface) this._atlasVisible('trip', false, true, true);
             })
-            // A ready GPS subscription can emit before initialized() lets us
-            // report activity. Reconcile it also for a hidden RHMI start.
             .then(() => this._syncActivity());
     }
 
@@ -815,19 +835,30 @@ class WazeClusterApp extends OnlineApp {
         }
         const description = ours.getDescription();
         return ours.init()
-            .then(() => this.rhmiApplication.mapEntryState(description.uuid, this._rhmiStates.trip))
             .then(() => Promise.resolve()
-                .then(() => ours.entryPoint.setText(description.textId))
-                .then(() => (description.icon ? ours.entryPoint.setIcon(description.icon) : undefined))
-                .catch((err) => logger.warn(`entry point text/icon: ${err && err.message}`)))
+                .then(() => this.rhmiApplication.mapEntryState(description.uuid, this._rhmiStates.trip))
+                .catch(err => {
+                    // Older SDKs can still open the named RHMI state directly.
+                    this._entryMapFailed = true;
+                    logger.warn('mapEntryState: ' + (err && err.message));
+                }))
+            // Keep the manager's persistent title and icon. App-local
+            // bundles disappear on exit and must not gate a tile launch.
             .then(() => ours.setAvailability('ENABLED'))
-            .then(() => logger.info(`entry point ${description.name} ENABLED`));
+            .then(() => {
+                this._registeredTile = description.uuid;
+                logger.info(`entry point ${description.name} ENABLED`);
+            });
     }
 
     _onEntryPointExecute(uuid) {
         if (this._shutdownPromise || !uuid) return Promise.resolve();
-        if (!this._rhmiStates.trip) {
+        if (this._screenStarting || this._headless || !this._rhmiStates.trip) {
             this._pendingTile = uuid;
+            if (this._headless && !this._screenStarting && this.rhmiApplication) {
+                return this._prepareScreen(false)
+                    .catch(err => logger.error('late RHMI: ' + (err && err.message)));
+            }
             return Promise.resolve();
         }
         this._atlasExit = null;
@@ -857,11 +888,13 @@ class WazeClusterApp extends OnlineApp {
         this._atlasVisible('trip', false, true, true);
         return Promise.resolve()
             .then(() => {
-                if (canOpen()) return this.rhmiApplication.openEntryState(uuid);
+                if (!canOpen()) return;
+                if (this._entryMapFailed) return this.rhmiApplication.openState(PAGE_STATES.trip);
+                return this.rhmiApplication.openEntryState(uuid);
             })
             .catch(error => {
                 logger.warn('openEntryState: ' + (error && error.message));
-                if (canOpen() && !entry.nativeVisible) {
+                if (!this._entryMapFailed && canOpen() && !entry.nativeVisible) {
                     return this.rhmiApplication.openState(PAGE_STATES.trip);
                 }
             })
