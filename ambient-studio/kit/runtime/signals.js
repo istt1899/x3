@@ -117,6 +117,7 @@ async function watch(iface, instance, handlers, log, opts) {
             }
         });
         if (onAvailability && !monitoring) {
+            res.error = 'availability subscription failed';
             availability(false);
             return res;
         }
@@ -132,6 +133,11 @@ async function watch(iface, instance, handlers, log, opts) {
             } catch (e) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
+        }
+        if (onAvailability && !subscribed.size &&
+            !fields.some((f) => cfg.fields && cfg.fields[f] && cfg.fields[f].getter)) {
+            res.error = 'no readable fields or subscriptions';
+            return res;
         }
         if (!onAvailability && p.isAvailable && p.isAvailable()) { res.available = true; fetchAll(); }
         if (opts && opts.pollMs) setInterval(() => {

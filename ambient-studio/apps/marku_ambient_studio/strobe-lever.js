@@ -58,6 +58,40 @@ class Lever {
 const freshMs = 550;
 const key = 'studioLever';
 
+// The native watch can resolve with an error when the provider is still
+// starting. Retire a failed generation before retrying. Never replay a gesture.
+function vehicleWatch(signals, iface, handlers, log, opts) {
+    let generation = 0, current = null, pending = Promise.resolve();
+    function restart() {
+        const id = ++generation;
+        opts.onAvailability(false);
+        pending = pending.then(async () => {
+            if (current && current.shutdown) await current.shutdown();
+            current = null;
+            for (let attempt = 0; attempt < 4 && id === generation; attempt++) {
+                const gated = {};
+                let active = true;
+                const guard = (fn) => (...args) => { if (active && id === generation) fn(...args); };
+                Object.keys(handlers).forEach((key) => { gated[key] = guard(handlers[key]); });
+                try {
+                    current = await signals.watch(iface, '1', gated, log,
+                        { ...opts, onAvailability: guard(opts.onAvailability) });
+                    if (!current || !current.error) return current;
+                } catch (e) { log.warn('strobe signal: ' + e.message); }
+                active = false;
+                if (current && current.shutdown) await current.shutdown();
+                current = null;
+                if (id !== generation) return;
+                opts.onAvailability(false);
+                if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1000 << attempt));
+            }
+            if (id === generation) log.warn('strobe: no subscription for ' + iface);
+        });
+        return pending;
+    }
+    return { restart };
+}
+
 function watchLever({ settings, signals, headlights, log, now = Date.now }) {
     let lever = new Lever(), sampledAt = -Infinity, beam = null;
     let subscribed = false, wasFlashing = false;
@@ -79,7 +113,7 @@ function watchLever({ settings, signals, headlights, log, now = Date.now }) {
         clear();
         if (!enabled()) headlights.stop('Запуск рычагом выключен');
     });
-    const watching = signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
+    const watching = vehicleWatch(signals, 'de.bmw.infotainment.vehicle.Vehicle2', {
         statusLightStatus: (value, at = now(), notifies = false) => {
             const time = now();
             if (at < sampledAt || at > time || time - at > freshMs) return;
@@ -114,9 +148,9 @@ function watchLever({ settings, signals, headlights, log, now = Date.now }) {
             log.info('strobe: три моргания распознаны');
             void headlights.start({ ...options, source: 'lever' });
         },
-    }, log, { pollMs: 100, pollWhen, onAvailability: (online) => { if (!online) clear(); } });
+    }, log, { pollMs: 100, pollWhen, onAvailability: (online) => { if (!online) clear(); } }).restart();
     watching.catch((error) => log.warn('strobe lever: ' + error.message));
-    return { signal, watching };
+    return { signal, watching, clear };
 }
 
 const defaults = { mode: 0, flash: 1, rate: 1, burst: 2, order: 0, fog: false };
@@ -139,4 +173,4 @@ function strobeProgram(settings) {
     return { mode, flashMs: flashLengths[flash], every: intervals[rate], burst, fog };
 }
 
-module.exports = { watchLever, strobePrefs, strobeProgram, defaults, setting, key };
+module.exports = { vehicleWatch, watchLever, strobePrefs, strobeProgram, defaults, setting, key };

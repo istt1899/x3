@@ -30,7 +30,7 @@ const { Control } = require('./control');
 const { Others } = require('./others');
 const { lightStudio } = require('./light-studio');
 const { headlightTest } = require('./headlight-test');
-const { watchLever } = require('./strobe-lever');
+const { vehicleWatch, watchLever } = require('./strobe-lever');
 const flm02 = require('./flm02');
 const { previewCabin } = require('./preview-cabin');
 const { t: translate } = require('./kit/i18n');
@@ -117,7 +117,7 @@ async function background(bg) {
     // can sleep; living, ignition, driving: ours again. A car that has not said its state: not driven and the app not
     // used for IDLE_MS counts as left
     let stateSeen = false, activeT = Date.now();
-    const active = () => { activeT = Date.now(); if (!stateSeen && control._away) control.away(false); };
+    const active = () => { activeT = Date.now(); if (!stateSeen && control._away) vehicleAway(false); };
     // the state from either of the car's two copies (some cars send only the one without a CRC); without one, the
     // partial networks it keeps awake, numbered the same (KOM_PARKEN... = 1-3, no communication = parked)
     const conditionFrom = (v) => {
@@ -145,9 +145,25 @@ async function background(bg) {
     });
     lever = watchLever({ settings, signals, headlights, log });
     headlights.leverStatus = lever;
+    const selector = vehicleWatch(signals, 'de.bmw.infrastructure.VehicleInformation', {
+        statusGearboxDrive: (value) => {
+            const stage = value && value.statusActualStageDrive;
+            if (!control._away) headlights.updateGear('gearbox', Car.stageOf(stage));
+        },
+        DataPowerTrain2: (value) => {
+            const selected = Car.selectionOf(value && value.statusGearSelectionDrive);
+            if (!control._away) headlights.updateGear('powertrain', selected && selected.stage);
+        },
+    }, log, { onAvailability: (online) => { if (!online) headlights.clearGear(); } });
+    const subscribeSelector = () => selector.restart().catch((e) => log.warn('headlight selector: ' + e));
+    subscribeSelector();
     const vehicleAway = (away) => {
+        if (away === !!control._away) return;
+        lever.clear();
+        headlights.updateSpeed(null);
         control.away(away);
         if (away) headlights.clearGear();
+        else subscribeSelector(); // A parked notifier may have reported P only while asleep.
     };
     const sources = new Set();
     const onCondition = (field) => (v) => {
@@ -161,25 +177,14 @@ async function background(bg) {
         VehicleCondition: onCondition('VehicleCondition'),
         vehicleConditionNoCrc: onCondition('vehicleConditionNoCrc'),
     }, log).catch((e) => log.warn('vehicle state: ' + (e && e.message || e)));
-    signals.watch('de.bmw.infrastructure.VehicleInformation', '1', {
-        statusGearboxDrive: (value) => {
-            const stage = value && value.statusActualStageDrive;
-            if (!control._away) headlights.updateGear('gearbox', Car.stageOf(stage));
-        },
-        DataPowerTrain2: (value) => {
-            const selected = Car.selectionOf(value && value.statusGearSelectionDrive);
-            if (!control._away) headlights.updateGear('powertrain', selected && selected.stage);
-        },
-    }, log, { onAvailability: (online) => { if (!online) headlights.clearGear(); } })
-        .catch((e) => log.warn('headlight selector: ' + e));
     // the speed
-    signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
+    vehicleWatch(signals, 'de.bmw.infotainment.vehicle.Vehicle2', {
         statusCarSpeed2: (v, sampledAt) => {
             const k = v && v.speedVehicleCentreOfGravity;
             headlights.updateSpeed(k, sampledAt);
             if (typeof k === 'number' && k !== 65535 && k * 0.015625 > 1 && k * 0.015625 < 400) active();
         },
-    }, log, { pollMs: 1000, onAvailability: (online) => { if (!online) headlights.updateSpeed(null); } })
+    }, log, { pollMs: 1000, onAvailability: (online) => { if (!online) headlights.updateSpeed(null); } }).restart()
         .catch((e) => log.warn('speed: ' + (e && e.message || e)));
     setInterval(() => {
         if (stateSeen || control._away || Date.now() - activeT <= IDLE_MS) return;
