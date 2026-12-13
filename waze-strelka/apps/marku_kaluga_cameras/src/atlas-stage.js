@@ -5,23 +5,23 @@ const path=require('path');
 const zlib=require('zlib');
 const home=require('./atlas-home.js');
 const detail=require('./atlas-detail.js');
-const art=require('./atlas-mayak-art.js');
-
-// The unit linker places the application bundle beside the original MIT kit.
-// Source tests load the same files from the selected package tree.
-let kit=path.join(__dirname,'atlas-kit');
-if(!fs.existsSync(kit)) {
-    const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'..','mgu-app.json'),'utf8'));
-    kit=path.join(__dirname,'..',manifest.tree,'javascript','atlas-kit');
+// Resolve graphics only when a frame is requested. In a linked app the
+// kit is a sibling of app.js. A missing kit must not kill the OAP entry.
+function kitFile(name) {
+    let dir=path.join(__dirname,'atlas-kit');
+    if(!fs.existsSync(dir)) {
+        const manifest=JSON.parse(fs.readFileSync(path.join(__dirname,'..','mgu-app.json'),'utf8'));
+        dir=path.join(__dirname,'..',manifest.tree,'javascript','atlas-kit');
+    }
+    return require(path.join(dir,name));
 }
-const {Canvas}=require(path.join(kit,'canvas.js'));
-const {Recorder,setImage}=require(path.join(kit,'record.js'));
-const {RenderClient}=require(path.join(kit,'renderd.js'));
+let setImage;
 const width=1600,height=520;
 const summaryHeight=240;
 const RENDER_DEADLINE_MS=1500;
 const FOREGROUND_SETTLE_MS=250;
 function drawPng(draw,frameHeight) {
+    const {Canvas}=kitFile('canvas.js');
     const canvas=new Canvas(width,frameHeight||height);
     draw(canvas);
     return canvas.png(1);
@@ -52,13 +52,20 @@ function actionTarget(page,view,command){
 const rasterCache={};
 const sampleBackground=[25,22,19];
 const artId=813;
-let artPixels=null;
+let artPixels=null, heroRegistered=false;
 function paintHero(canvas,x,y,w,h){
+    let art;
+    try { art=require('./atlas-mayak-art.js'); } catch (_) { return; }
     if(!artPixels){
         artPixels=zlib.inflateSync(Buffer.from(art.encoded,'base64'));
-        if(setImage)setImage(artId,art.width,art.height,artPixels);
     }
-    if(typeof canvas.picture==='function')canvas.picture(artId,x,y,w,h,0);
+    if(typeof canvas.picture==='function'){
+        if(setImage&&!heroRegistered){
+            setImage(artId,art.width,art.height,artPixels);
+            heroRegistered=true;
+        }
+        canvas.picture(artId,x,y,w,h,0);
+    }
     else canvas.drawImage(artPixels,art.width,art.height,x,y,w,h);
 }
 function paintRaster(canvas,target,encoded,sw,sh,x,y,w,h,style){
@@ -79,7 +86,10 @@ function paintRaster(canvas,target,encoded,sw,sh,x,y,w,h,style){
             picture={encoded,raw,pixels,brightness,opacity,id:target==='map'?811:812};
         }catch(error){return;}
         rasterCache[target]=picture;
-        if(setImage)setImage(picture.id,sw,sh,pixels);
+    }
+    if(setImage&&!picture.registered){
+        setImage(picture.id,sw,sh,picture.pixels);
+        picture.registered=true;
     }
     if(typeof canvas.picture==='function')canvas.picture(picture.id,x,y,w,h,0);
     else canvas.drawImage(picture.pixels,sw,sh,x,y,w,h);
@@ -158,7 +168,7 @@ function tiltAxis(value,positive,negative){
 }
 class Stage {
     constructor(log,invoke,invalidate,driver,onFocus,onPropose) {
-        this.log=log;this.invoke=invoke;this.invalidate=invalidate;this.driver=driver||RenderClient;
+        this.log=log;this.invoke=invoke;this.invalidate=invalidate;this.driver=driver||null;
         this.onFocus=onFocus||(()=>{});this.onPropose=onPropose||(()=>{});
         this.socketProbe=null;
         this.renderDeadline=null;
@@ -202,7 +212,21 @@ class Stage {
     }
     findRenderer() {
         if(this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
-        if(this.driver.available()){this.connect();return;}
+        try {
+            if(!this.driver)this.driver=kitFile('renderd.js').RenderClient;
+            if(this.driver.available()){
+                const record=kitFile('record.js');
+                this.Recorder=record.Recorder;
+                setImage=record.setImage;
+                this.connect();
+                return;
+            }
+        } catch(error) {
+            this.rendererStalled=true;
+            this.disconnectRenderer();
+            if(this.log)this.log.warn('Strelka native menu (graphics unavailable): '+error.message);
+            return;
+        }
         this.socketProbe=setTimeout(()=>{
             this.socketProbe=null;
             this.findRenderer();
@@ -350,7 +374,7 @@ class Stage {
         if(gpu.waiting){this.dirty=true;this.watchRenderer(gpu);return;}
         this.dirty=false;
         const items=targets(this.page,this.view), selected=this.selected(items);
-        const frame=new Recorder(screen.w,screen.h);
+        const frame=new this.Recorder(screen.w,screen.h);
         const shown=this.sliderPreview || this.hold ? Object.assign({},this.view,{
             sliderPreview:this.sliderPreview, holding:this.hold && this.hold.command
         }) : this.view;

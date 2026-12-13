@@ -8,7 +8,6 @@ const diagnosticCards = require('./atlas-diagnostics.js');
 const controls = require('./atlas-controls.js');
 const phoneMaps = require('./atlas-phone-maps.js');
 const composition = require('./atlas-card-composition.js');
-const qr = require('./qrcodegen.js');
 const cameraScene = require('./atlas-camera-scene.js');
 const atlasHome = require('./atlas-home.js');
 
@@ -481,6 +480,8 @@ function archiveQR(cv,url,x,y,size) {
         const area=cv.square(x,y,size);
         return archiveQR(area.canvas,url,area.x,area.y,area.size);
     }
+    let qr;
+    try { qr=require('./qrcodegen.js'); } catch (_) { return; }
     const code=qr.QrCode.encodeText(url,qr.QrCode.Ecc.MEDIUM);
     const step=Math.floor(size/(code.size+8)),side=step*(code.size+8);
     cv.fillRect(x,y,side,side,'#ffffff');
