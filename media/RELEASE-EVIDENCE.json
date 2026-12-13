@@ -47,7 +47,7 @@
   },
   "store_catalogs": {
     "istt1899/x3": {
-      "sha256": "51c28f0e3827386756f3c9a997868eed35e48673f8ce65ee24ffa39b41d37a84"
+      "sha256": "7ed4842b60e574465d24ccad527bf2f3bf40954d59dd63999408f626e2194329"
     },
     "istt1899/ridetube": {
       "sha256": "0a398ba82736ac674782a2781e75c5fe59b7dc060ea010786e72e90f3b93deb4"
@@ -651,6 +651,28 @@
         "name": "marku_kaluga_cameras@0.13.23.tgz",
         "size": 930329,
         "sha256": "ce4bad15193cb8008c4e1c101877329c6cae34ce23458ff0dcc21bfb35742ab8"
+      }
+    ],
+    "updater_versions": [
+      "0.8.67",
+      "0.8.82"
+    ],
+    "mgu_runtime_tested": false
+  },
+  "strelka_mayak_01324_update": {
+    "date": "2026-12-13",
+    "package_release": "waze-strelka-0.13.24",
+    "package_commit": "e61b6f2908528b0856e6334704333977294f96e0",
+    "previous_catalog_sha256": "51c28f0e3827386756f3c9a997868eed35e48673f8ce65ee24ffa39b41d37a84",
+    "catalog_sha256": "7ed4842b60e574465d24ccad527bf2f3bf40954d59dd63999408f626e2194329",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.24"
+    },
+    "artifacts": [
+      {
+        "name": "marku_kaluga_cameras@0.13.24.tgz",
+        "size": 934624,
+        "sha256": "d2bf8b0a70b960a9b73727343fbe9cc387080cf00e8911eb9461c90e7a5e1a98"
       }
     ],
     "updater_versions": [
