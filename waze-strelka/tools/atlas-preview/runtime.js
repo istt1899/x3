@@ -4,13 +4,7 @@ const modules = Object.create(null), cache = Object.create(null);
 const assets = /*ASSETS*/, config = /*CONFIG*/;
 /*MODULES*/
 const planes = new Map();
-const unique = new Set(Object.values(assets).flatMap(font => font.sizes.map(s => s.alpha)));
-await Promise.all(Array.from(unique, async encoded => {
-    const compressed = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
-    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate'));
-    planes.set(encoded, new Uint8Array(await new Response(stream).arrayBuffer()));
-}));
-// The application keeps decoding synchronous after startup. Only bundled font
+// The application keeps decoding synchronous after startup. Only bundled artwork, font
 // data and the project's in-memory raster buffers are exposed by this adapter.
 const buffer = {alloc: size => new Uint8Array(size), from: encoded => encoded};
 const builtins = {
@@ -22,7 +16,7 @@ const builtins = {
     }},
     'zlib': {inflateSync: encoded => {
         const bytes = planes.get(encoded);
-        if (!bytes) throw Error('Не загружен растр шрифта');
+        if (!bytes) throw Error('Не загружен растр');
         return bytes;
     }},
     'app/atlas-kit/renderd': {}, 'app/atlas-kit/record': {}, 'app/qr': {}, 'output/cluster_render_client': {},
@@ -38,5 +32,12 @@ function load(key) {
     modules[key](name=>load(name.startsWith('./')?dir+'/'+name.slice(2):name),entry,entry.exports,dir,buffer);
     return entry.exports;
 }
+const unique = new Set(Object.values(assets).flatMap(font => font.sizes.map(s => s.alpha)));
+unique.add(load('app/atlas-mayak-art').encoded);
+await Promise.all(Array.from(unique, async encoded => {
+    const compressed = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+    const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate'));
+    planes.set(encoded, new Uint8Array(await new Response(stream).arrayBuffer()));
+}));
 /*APPLICATION*/
 })().catch(err => {document.getElementById('notice').textContent='Ошибка симулятора: '+err.message; console.error(err);});
