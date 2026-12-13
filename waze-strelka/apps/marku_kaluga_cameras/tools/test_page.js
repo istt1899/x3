@@ -479,6 +479,9 @@ async function main() {
         parking.start=()=>parking._setState(true);
         parking.stop=()=>parking._setState(null);
         const status = byName.wocStatus;
+        await until('home connected to camera and profile services', () => cameraPeers.size === 2 && patch._clients.size === 1);
+        assert.strictEqual(OnlineApp.instance._control.render._open, false, 'home must not reserve exclusive map control');
+        byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: true });
         await until('page shows the map', () => byName.wocMap.text === `Cluster map: Showing ${RENDER_PAGE} — ${RENDER_FPS}` && status.text === 'Status: Patched');
         assert(!logs.some((l) => /^error/.test(l)), logs.filter((l) => /^error/.test(l)).join('\n'));
         const bound = logs.filter((l) => l.startsWith('info: BIND OK: ')).map((l) => l.split(' ')[3]).filter((name) => !/^camera|^wocCameras$/.test(name)).sort();
@@ -521,6 +524,9 @@ async function main() {
         await until('camera child page opens', () => rhmi.opened.includes('ST_OnlineApps_WazeStrelkaCameras'));
         byName.ST_OnlineApps_WazeCluster.emit('visible', { visible: false });
         byName.ST_OnlineApps_WazeStrelkaCameras.emit('visible', { visible: true });
+        await until('camera page releases map control', () => !render._clients.size);
+        assert(!OnlineApp.instance._control.render._open);
+        assert.strictEqual(OnlineApp.instance._control.renderStatus, null);
         await until('local and federal OSM counts visible', () => byName.cameraDatabase.text.includes('OSM Калуж. обл. 150 • OSM РФ 11172'));
         await until('single toggle follows confirmed enabled state',()=>byName.cameraEnable.text==='Выключить предупреждения');
         byName.cameraEnable.emit('action');
@@ -665,7 +671,7 @@ async function main() {
         await new Promise((resolve) => cameraServer.close(resolve));
         await until('camera unavailable disables only its slider', () => byName.wocHudOpacity.enabled === false);
         assert.strictEqual(status.text, 'Status: Patched');
-        assert(byName.wocMap.text.startsWith('Cluster map: Showing'));
+        await until('map reconnects after cameras', () => byName.wocMap.text.startsWith('Cluster map: Showing'));
         console.log('ok   real camera socket, child page and opacity command; only confirmed state shown; camera outage leaves original map controls usable');
 
         await until('patched: CarPlay\'s Remove patch button enabled, CarPlay\'s Patch button greyed', () => byName.wocDisable.enabled === true &&
@@ -985,6 +991,7 @@ async function main() {
         OnlineApp.instance.emit('entryPointExecute', APP_JSON.application.entryPoints[0].uuid);
         await sleep(400);
         assert.strictEqual(lserver._clients.size, 0, 'a tile launch opens no logs socket');
+        assert(!OnlineApp.instance._control.render._open, 'tile relaunch releases exclusive control');
         assert.strictEqual(patch._clients.size, 1, 'the main page\'s sockets are open');
         console.log('ok   launched from the tile after leaving on the Logs page: the main page, no logs socket');
         assert.strictEqual(patch._clients.size, 1, 'the main page keeps its sockets');
@@ -997,6 +1004,8 @@ async function main() {
         de.words = { Patch: 'Patchen', 'Remove patch': 'Patch entfernen', General: 'Allgemein', 'Save logs': 'Logs speichern',
             'Status: {0}': 'Zustand: {0}', 'Saved logs: {0}': 'Gespeicherte Logs: {0}', "Hide BMW's turn box": 'BMW-Abbiegebox ausblenden',
             'HUD map: {0}': 'Karte im HUD: {0}', 'Show on': 'Anzeigen auf', 'HUD (experimental)': 'HUD (experimentell)', 'Move left': 'Nach links' };
+        main.emit('visible', { visible: true });
+        await until('live map controls for language test', () => OnlineApp.instance._control.renderStatus !== null);
         const before = ['wocStatus', 'wocAaStatus', 'wocMap', 'wocLogsStatus', 'wocHud'].map((n) => byName[n].text);
         displayLanguage('DEUTSCH');
         await until('German', () => byName.wocEnable.text === 'Patchen' && byName.wocAaDisable.text === 'Patch entfernen' &&

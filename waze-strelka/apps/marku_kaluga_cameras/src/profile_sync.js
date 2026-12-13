@@ -430,6 +430,7 @@ class ProfileSync extends EventEmitter {
         if (control && control.render.connected()) {
             const status = control.renderStatus;
             if (isRendererStatus(status)) {
+                this._previewStatus(status, Date.now());
                 this._observeOutputs(status);
                 if (status.hud_keep_shown === 1) await this._restoreOutputs();
             }
@@ -446,6 +447,7 @@ class ProfileSync extends EventEmitter {
         // A previous process can leave an intact snapshot with the right settings.
         if (snapshotAge >= 0 && snapshotAge < this._renderProbeMs &&
             isRendererStatus(status) && isOutputSetting(status.cluster) && isOutputSetting(status.hud)) {
+            this._previewStatus(status, snapshotAt);
             if (now >= this._nextRenderProbe && this._observeOutputs(status)) {
                 this._nextRenderProbe = now + this._renderProbeMs;
             }
@@ -456,6 +458,25 @@ class ProfileSync extends EventEmitter {
             this._nextRenderProbe = now + this._renderProbeMs;
             await this._restoreOutputs();
         }
+    }
+
+    // Reuse the background reader for the home tile. Never make a socket
+    // connection on behalf of the preview or feed it back into reconciliation.
+    mapPreview() {
+        const age = Date.now() - this._previewAt;
+        return age >= 0 && age < this._renderProbeMs ? this._preview : null;
+    }
+
+    _previewStatus(status, at) {
+        if (!isOutputSetting(status.cluster) || !isOutputSetting(status.hud)) return;
+        const phase = (on, state) => !on ? 'off' : state === 'showing' ? 'showing' :
+            state === 'waiting' ? 'waiting-phone' : state;
+        const next = { cluster: !!status.cluster, hud: !!status.hud,
+            clusterState: phase(status.cluster, status.state), hudState: phase(status.hud, status.hud_state) };
+        const before = this.mapPreview();
+        this._preview = next;
+        this._previewAt = at;
+        if (!before || Object.keys(next).some(key => before[key] !== next[key])) this.emit('map-preview');
     }
 
     _observeOutputs(status) {
@@ -477,6 +498,7 @@ class ProfileSync extends EventEmitter {
         const reconcile = (status, send) => {
             if (this._stopped) return true;
             if (!isRendererStatus(status)) return false;
+            this._previewStatus(status, Date.now());
             if (!settings) this._observeOutputs(status);
             const superseded = settings && control && (revision === null || control.mapOutputSnapshot() !== revision);
             const pending = settings && !superseded

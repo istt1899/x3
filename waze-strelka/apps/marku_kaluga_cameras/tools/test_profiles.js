@@ -89,6 +89,19 @@ const quiet = () => {
 };
 
 async function main() {
+    await check('home preview cannot reserve control or reuse stale, incomplete or future data', async () => {
+        const sync = new ProfileSync({renderProbeMs: 30000});
+        const data = {cluster:1, hud:0, state:'showing', hud_state:'waiting'};
+        assert.strictEqual(sync.mapPreview(), null);
+        sync._previewStatus({cluster:1}, Date.now());
+        assert.strictEqual(sync.mapPreview(), null);
+        sync._previewStatus(data, Date.now() - 31000);
+        assert.strictEqual(sync.mapPreview(), null);
+        sync._previewStatus(data, Date.now() + 31000);
+        assert.strictEqual(sync.mapPreview(), null);
+        sync._previewStatus(data, Date.now());
+        assert.deepStrictEqual(sync.mapPreview(), {cluster:true, hud:false, clusterState:'showing', hudState:'off'});
+    });
     [RSOCK, PSOCK].forEach((p) => { try { fs.unlinkSync(p); } catch (e) { /* none */ } });
     const render = new FakeRender(RSOCK);
     await render.listen();

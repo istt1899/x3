@@ -256,6 +256,9 @@ class WazeClusterApp extends OnlineApp {
         /* the map settings per driver profile, page shown or not */
         this._profiles = new ProfileSync({ control: this._control, log: logger, readProfile: sessionReader(someipBuilders, logger) });
         this._profiles.on('change', () => this._render());
+        this._profiles.on('map-preview', () => {
+            if (this._visible && this._shownPage === 'trip') this._renderAtlas();
+        });
         this._control.patch.on('connect', () => this._profiles.invalidatePatchProfile());
         this._control.on('profile-map-write-refused', () => this._profiles.invalidatePatchProfile());
         this._logs = new LogsControl({ log: logger });
@@ -1059,6 +1062,7 @@ class WazeClusterApp extends OnlineApp {
         // A BMW overlay can hide the RHMI state, then report only that
         // the app is back. Resume the same native page or editor.
         const resumeSurface = visible && !this._atlasSurface && !this._atlasRequested && this._atlasResumeSurface;
+        if (visible && !this._shutdownPromise) this._control.open(this._shownPage === 'main');
         if (this._shutdownPromise || (!changed && !resumeSurface)) {
             return;
         }
@@ -1075,7 +1079,6 @@ class WazeClusterApp extends OnlineApp {
         if (visible) {
             if (changed) this._atlasStage.beginVisit();
             this._parking.start();
-            this._control.open();
             this._cameras.open();
             if(Object.prototype.hasOwnProperty.call(this._pages,this._shownPage))this._pages[this._shownPage]=true;
             /* back from an overlay or another app on the Logs page, which
@@ -2218,7 +2221,8 @@ class WazeClusterApp extends OnlineApp {
         const centralScale=state&&state.centerCameraScalePct||this._atlasScale.get('atlasCenterCameraScale');
         let view;
         if(home){
-            const maps=phoneMaps.status(this._control,this._atlasScale);
+            // Display only. A preview never authorizes a settings write.
+            const maps=this._profiles.mapPreview() || phoneMaps.status(this._control,this._atlasScale);
             view=atlasHome.model(state,this._packageJson.version,centralScale,phoneMaps.homeStatus(maps));
         }else if(page==='geo'){
             const origin=state&&state.atlasMap&&state.atlasMap.origin;

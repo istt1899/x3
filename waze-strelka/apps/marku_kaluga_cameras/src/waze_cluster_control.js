@@ -353,23 +353,33 @@ class WazeClusterControl extends EventEmitter {
         });
     }
 
-    /* Open both sockets, each reconnecting while open. */
-    open() {
-        this.render.open();
+    // patchd accepts multiple clients. Only the map editor needs the
+    // renderer's single long-lived control slot. Keep pending saves alive
+    // on patchd when a driver returns to camera settings before the reply.
+    open(editMap = true) {
         this.patch.open();
+        if (editMap) this.render.open();
+        else if (this.render._open) {
+            this._releaseRender();
+            this.emit('change');
+        }
     }
 
-    /* Close both; the tools keep running. */
-    close() {
+    _releaseRender() {
+        this.render.close();
+        this.renderStatus = null;
         clearTimeout(this._askedPosTimer);
         this._askedPos = null;
         this._clearAskedHud();
         this._clearAskedOutput();
+    }
+
+    /* Close both; the tools keep running. */
+    close() {
+        this._releaseRender();
         for (const display of ['cluster', 'hud']) this._clearOutputWrite(display);
         this._savedOutputs = {};
-        this.render.close();
         this.patch.close();
-        this.renderStatus = null;
         this._forget();
         clearTimeout(this._wakeTimer);
         this.emit('change');
