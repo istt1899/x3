@@ -195,6 +195,7 @@
     {"key": "studioLever", "label": "Стробоскоп · запуск рычагом", "type": "bool", "default": false, "hidden": true},
     {"key": "studioStrobe",
       "label": "Режим стробоскопа", "type": "json", "default": null, "hidden": true},
+    {"key": "studioPendingReturn", "label": "Незавершённый возврат BMW", "type": "json", "default": null, "hidden": true},
     {"key": "studioFlm02",
       "label": "Дальний свет FLM02", "type": "json", "default": null, "hidden": true}
   ]

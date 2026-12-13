@@ -4,8 +4,8 @@ const { flashLengths, intervals, cycleMs: RUN_MS, seriesPause } = require('./hea
 const { replyTo } = require('./kit/diag');
 const flm02 = require('./flm02');
 
-// BDC lamp functions and output control from MIT-licensed Ambient Config 2.8.4.
-// https://github.com/cauliflowermossgrape/idrive7-apps/blob/23e128fc4c92d7803ba6daf32ef7c543de31a1d7/apps/ambient_config/strobe.js
+// Detection order, busy handling (#218), lamp functions and controls from MIT-licensed Ambient Config 2.8.13.
+// https://github.com/cauliflowermossgrape/idrive7-apps/blob/60ffd3c80c311d6ac410754f258725816cb76b67/apps/ambient_config/strobe.js
 const BDC = 0x40;
 const FN = [0xD5, 0x42];
 const OUTPUTS = [
@@ -31,12 +31,36 @@ const FINISHED = new Error('finished');
 const park = 'Остановите BMW и переведите селектор в P';
 
 function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal = () => null,
-    loadFlm = () => null, saveFlm = () => {},
+    loadFlm = () => null, saveFlm = () => {}, loadPending = () => null, savePending = () => true,
     wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
     let speed, speedAt, operation = null, nextStart = 0;
     let note = '', detail = '', profile = '', modules = '', recovery = null, returned = false, fault = false;
     let canLearnFlm = false;
     const gears = new Map();
+    const routes = [TIMED, DIRECT, ...OUTPUTS];
+    const pending = loadPending();
+    if (pending) {
+        const path = routes[pending.route];
+        const allowed = path && path.direct ? flm02.targets : [BDC];
+        if (Number.isInteger(pending.route) && path && Array.isArray(pending.sessions) && pending.sessions.length &&
+            pending.sessions.every((target) => allowed.includes(target)) &&
+            Array.isArray(pending.lamps) && pending.lamps.every((id) => !path.direct && !path.timed && BEAMS.includes(id))) {
+            recovery = scheduleCleanup(path, new Set(pending.lamps), new Set(pending.sessions), true);
+            profile = path.label;
+            note = 'Предыдущий сеанс не завершён · верните управление BMW';
+        } else {
+            // Corrupt local state must never become arbitrary diagnostic arguments.
+            recovery = { issue: 'STB-RETURN · ошибка записи', invalid: true };
+            note = 'Не удалось прочитать состояние возврата BMW';
+        }
+    }
+
+    function checkpoint(run, path, sessions) {
+        const lamps = path.direct || path.timed ? [] : Array.from(run.used);
+        if (!savePending({ route: routes.indexOf(path), sessions: Array.from(sessions), lamps })) {
+            throw new Error('Не удалось сохранить состояние возврата BMW');
+        }
+    }
 
     function blocked() {
         const gate = available();
@@ -114,36 +138,57 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         const reply = await request(sid, data, run, { sent, target });
         if (!accepted(reply, sid)) {
             const code = reply && Number.isInteger(reply[2]) ? reply[2].toString(16).toUpperCase().padStart(2, '0') : '';
-            throw new Error(code ? 'NRC ' + code : 'нет ответа');
+            const error = new Error(code ? 'NRC ' + code : 'нет ответа');
+            error.formatRefused = !!reply && reply.length === 3 && reply[0] === 0x7F && reply[1] === sid && reply[2] === 0x13;
+            throw error;
         }
         return reply;
     }
 
-    async function hasTimedFunction(run) {
-        for (let attempt = 0; attempt < 2; attempt++) {
+    // Ambient Config _probeFn / find. Only reads are retried. The read-only
+    // guide may wait 30 s. Bound the interactive wait, especially for a pull.
+    async function hasTimedFunction(run, patience) {
+        const until = now() + patience;
+        do {
             let reply;
             try { reply = await request(0x22, FN, run); }
             catch (error) { if (!TRANSPORT_BUSY.test(error.message)) throw error; }
             if (accepted(reply, 0x22)) return true;
             if (reply && [0x11, 0x12, 0x31].includes(reply[2])) return false;
-            if (attempt === 0) await wait(500);
-        }
-        return null; // silence or a busy link does not identify a controller
+            if (reply && ![0x21, 0x78].includes(reply[2])) return null;
+            if (now() >= until) break;
+            await wait(Math.min(run.checking ? 1000 : 250, until - now()));
+        } while (now() < until);
+        return null;
     }
 
     async function probe(run, program) {
-        if (program.mode !== 1) {
-            const timedAvailable = await hasTimedFunction(run);
-            if (timedAvailable) return { path: TIMED };
-            if (program.fog || timedAvailable === null) return { unknown: timedAvailable === null };
+        const together = program.mode !== 1;
+        const first = together ? await hasTimedFunction(run, run.checking ? 30000 : 2500) : false;
+        if (first) return { path: TIMED };
+        if (program.fog) return { unknown: first === null };
+        // A body module answering a status read does not prove that it drives
+        // the beams. Check both headlight modules before a discrete BDC output.
+        modules = await identifyHeadlights(run);
+        check(run);
+        let fallback = { modules: true };
+        if (!modules) {
+            fallback = { unknown: false };
+            for (const output of OUTPUTS) {
+                const reply = await request(0x22, output.status, run);
+                if (accepted(reply, 0x22) && reply.length > 3 + BEAMS[1]) {
+                    fallback = { path: output };
+                    break;
+                }
+                if (!reply || ![0x11, 0x12, 0x31].includes(reply[2])) fallback.unknown = true;
+            }
         }
-        let unknown = false;
-        for (const output of OUTPUTS) {
-            const reply = await request(0x22, output.status, run);
-            if (accepted(reply, 0x22) && reply.length > 3 + BEAMS[1]) return { path: output };
-            if (!reply || ![0x11, 0x12, 0x31].includes(reply[2])) unknown = true;
+        if (together) {
+            const last = await hasTimedFunction(run, 0);
+            if (last) { modules = ''; canLearnFlm = false; return { path: TIMED }; }
+            if (last === null && !modules) return { unknown: true };
         }
-        return { unknown };
+        return fallback;
     }
 
     async function identifyHeadlights(run) {
@@ -227,7 +272,8 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
     async function flash(run, path, program) {
         if (!path.timed) {
             check(run);
-            const status = await command(0x22, path.status);
+            run.phase = 'Исходный свет';
+            const status = await command(0x22, path.status, run);
             if (!BEAMS.every((lamp) => status[3 + lamp] === 0)) {
                 throw new Error('Выключите штатный дальний свет');
             }
@@ -243,13 +289,34 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             for (const lamp of active) {
                 check(run);
                 const markUsed = () => run.used.add(lamp);
+                run.phase = path.timed ? 'Импульс' : lamp === BEAMS[0] ? 'Вкл. Л' : 'Вкл. П';
                 if (path.timed) await timed(lamp, program.flashMs / 10, run, markUsed);
-                else await setBeam(path, lamp, true, run, markUsed);
+                else {
+                    if (!run.used.has(lamp)) {
+                        checkpoint({ used: new Set([...run.used, lamp]) }, path, [BDC]);
+                    }
+                    try { await setBeam(path, lamp, true, run, markUsed); }
+                    catch (error) {
+                        // Only the very first explicit format refusal can be
+                        // checked without issuing a new OFF adjustment. On
+                        // silence, partial success or inconsistent readback
+                        // retain the full mandatory release path.
+                        if (error.formatRefused && !run.flashed && run.used.size === 1) {
+                            let feedback;
+                            try { feedback = await request(0x22, path.status, run); } catch (_) {}
+                            if (accepted(feedback, 0x22) && BEAMS.every((i) => feedback[3 + i] === 0)) {
+                                run.used.delete(lamp);
+                            }
+                        }
+                        throw error;
+                    }
+                }
                 run.flashed = true;
             }
             if (!path.timed && step === 0) {
                 check(run);
-                const status = await command(0x22, path.status);
+                run.phase = 'Отклик фар';
+                const status = await command(0x22, path.status, run);
                 if (!BEAMS.every((lamp) => status[3 + lamp] === Number(active.includes(lamp)))) {
                     throw new Error('Фары не подтвердили выбранный режим');
                 }
@@ -257,7 +324,10 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             note = 'Блок BMW принимает команды · ' + Math.max(1, Math.ceil((RUN_MS - (now() - started)) / 1000)) + ' с';
             if (!path.timed) {
                 await waitActive(run, at + program.flashMs);
-                for (const lamp of active) await setBeam(path, lamp, false);
+                for (const lamp of active) {
+                    run.phase = lamp === BEAMS[0] ? 'Выкл. Л' : 'Выкл. П';
+                    await setBeam(path, lamp, false);
+                }
             }
             const pause = seriesPause(program.mode, step, program.burst);
             await waitActive(run, Math.min(at + program.every + pause, started + RUN_MS));
@@ -314,7 +384,11 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         const reason = error === FINISHED ? 'истекло время' : /^[А-ЯЁ]/.test(error.message) ? error.message : reasonOf(error);
         note = reason === 'Выключите штатный дальний свет' ? reason : message;
         detail = code + ' · ' + reason;
-        log.warn('strobe: ' + detail);
+        if (code === 'STB-FLASH' && run.phase) {
+            note = error.formatRefused ? run.phase + ' · BMW отклонила формат команды' :
+                message + ' · ' + run.phase;
+        }
+        log.warn('strobe: ' + detail + ' ' + (run.phase || ''));
     }
 
     async function releaseHold() {
@@ -326,6 +400,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         if (operation || blocked() || recovery) return;
         const run = begin('Проверяю блоки BMW…');
         run.checking = true;
+        run.until += 30000;
         canLearnFlm = false;
         modules = '';
         try {
@@ -333,8 +408,6 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             const { path, unknown } = await probe(run, { mode: 0, fog: false });
             check(run);
             profile = path ? path.label : '';
-            modules = await identifyHeadlights(run);
-            check(run);
             if (canLearnFlm) {
                 note = flm02.valid(loadFlm()) ? 'Дальний FLM02 запомнен · выберите «Дальний свет»' :
                     'Обе фары FLM02 ответили · запомните дальний';
@@ -386,6 +459,15 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         pending.sessions = unconfirmed.length ? Array.from(new Set(open.concat(BDC))) : open;
         if (pending.issue) {
             pending.tasks = unconfirmed;
+            // Keep only unresolved returns. A stale record can only request
+            // release, never another adjustment, after a process restart.
+            if (!savePending({ route: routes.indexOf(pending.path), sessions: pending.sessions,
+                lamps: unconfirmed.map((task) => task[3]) })) log.warn('strobe: return checkpoint failed');
+            return;
+        }
+        if (!savePending(null)) {
+            pending.tasks = [];
+            pending.issue = 'STB-RETURN · ошибка сохранения';
             return;
         }
         recovery = null;
@@ -393,24 +475,24 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         nextStart = now() + REST_MS;
     }
 
-    function scheduleCleanup(path, used, sessions) {
+    function scheduleCleanup(path, used, sessions, resume = false) {
         const tasks = [];
         for (const lamp of used) {
             if (path.timed) tasks.push(['Импульс', () => timed(lamp, 0), false]);
             else {
                 // An OFF adjustment can itself take over the output. Never replay
                 // it after attempting to give ownership back to the controller.
-                tasks.push(['Выключение', () => setBeam(path, lamp, false), false]);
-                tasks.push(['Возврат выхода', () => releaseBeam(path, lamp), true]);
+                if (!resume) tasks.push(['Выключение', () => setBeam(path, lamp, false), false]);
+                tasks.push(['Возврат выхода', () => releaseBeam(path, lamp), true, lamp]);
             }
         }
-        return { tasks, issue: '', sessions: Array.from(sessions) };
+        return { path, tasks, issue: '', sessions: Array.from(sessions), resumed: resume };
     }
 
     async function recover() {
-        if (operation || !recovery || blocked()) return;
+        if (operation || !recovery || recovery.invalid || blocked()) return;
         operation = { reason: '', restoring: true };
-        try { await cleanup(recovery); }
+        try { if (recovery.resumed) await hold(true); await cleanup(recovery); }
         finally {
             if (!recovery) await releaseHold();
             operation = null;
@@ -428,13 +510,18 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
         };
         const run = begin('Определяю блок фар BMW…');
         run.source = options.source;
+        // A gesture must never turn into a delayed start after a long bus stall.
+        if (run.source === 'lever') run.until = now() + 6000;
+        canLearnFlm = false;
         let path, outputs;
         const sessions = new Set();
         let stage = ['STB-PROBE', 'Проверка блока BMW прервана'];
         try {
             await hold(true);
             const learned = loadFlm();
-            if (!program.fog && (canLearnFlm || flm02.valid(learned))) {
+            modules = '';
+            const result = await probe(run, program);
+            if (result.modules && canLearnFlm) {
                 path = DIRECT;
                 profile = path.label;
                 if (!flm02.valid(learned)) {
@@ -450,8 +537,13 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
                 }))) throw new Error('Выключите штатный дальний свет');
                 check(run);
             }
-            const result = path ? { path } : await probe(run, program);
-            path = result.path;
+            if (result.modules && !path) {
+                fault = true;
+                note = 'Нет поддерживаемой пары фар · проверьте блоки';
+                detail = 'STB-MODULE';
+                return;
+            }
+            path = path || result.path;
             check(run);
             if (!path) {
                 note = program.fog ? 'Выберите «Дальний свет» и повторите' : program.mode === 1 ?
@@ -465,7 +557,10 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             stage = ['STB-SESSION', 'BMW не открыла сеанс управления фарами'];
             note = 'Подключаюсь к блоку фар BMW…';
             for (const target of path.direct ? flm02.targets : [BDC]) {
-                await command(0x10, [3], run, () => sessions.add(target), target);
+                await command(0x10, [3], run, () => {
+                    checkpoint(run, path, new Set([...sessions, target]));
+                    sessions.add(target);
+                }, target);
             }
             stage = ['STB-FLASH', 'BMW не подтвердила цикл фар'];
             if (path.direct) await flashFlm(run, program, outputs);

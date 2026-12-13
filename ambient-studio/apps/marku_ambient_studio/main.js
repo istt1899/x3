@@ -133,7 +133,11 @@ async function background(bg) {
         diag, log,
         beamSignal: () => lever ? lever.signal() : null,
         loadFlm: () => settings.get(flm02.setting),
-        saveFlm: (profile) => settings.set(flm02.setting, profile),
+        saveFlm: (profile) => {
+            if (!settings.set(flm02.setting, profile, { requireSave: true })) throw new Error('Не удалось сохранить профиль фар');
+        },
+        loadPending: () => settings.get('studioPendingReturn'),
+        savePending: (record) => settings.set('studioPendingReturn', record, { requireSave: true }),
         hold: (on) => lights.hold('headlight-test', on, true),
         available: () => {
             if (control._away) return 'BMW в режиме ожидания';

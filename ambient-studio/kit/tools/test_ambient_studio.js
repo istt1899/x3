@@ -253,12 +253,12 @@ function verifyPlayback() {
 
 async function verifyHardware() {
     const acceptTimed = ([sid, , , , , , ticks]) => sid === 0x2E && ticks > 0;
-    function rig({ controller = 'timed', beforeSend, onWait, onRequest, onHold, keepSpeed = true, beamSignal, loadFlm, saveFlm } = {}) {
+    function rig({ controller = 'timed', beforeSend, onWait, onRequest, onHold, keepSpeed = true, beamSignal, loadFlm, saveFlm, loadPending, savePending } = {}) {
         let now = 10000;
         const calls = [], holds = [], times = [], addresses = [];
         const outputs = Array(9).fill(0);
         const test = headlightTest({
-            available: () => '', beamSignal, loadFlm, saveFlm,
+            available: () => '', beamSignal, loadFlm, saveFlm, loadPending, savePending,
             hold: async (on) => { holds.push(on); if (onHold) onHold(test, on); },
             now: () => now, log: { warn() {} },
             wait: async (ms) => {
@@ -365,6 +365,73 @@ async function verifyHardware() {
     assert(refused.test.status().fault);
     assert.deepStrictEqual(refused.holds, [true, false]);
 
+    // Original Ambient Config #218: silence, busy or pending eight times.
+    for (const nrc of [null, 0x21, 0x78]) {
+        let reads = 0;
+        const delayed = rig({ controller: 'dual', onRequest: (sid, data) => {
+            if (sid === 0x22 && data[0] === 0xD5 && ++reads <= 8) return nrc ? [0x7F, sid, nrc] : null;
+        } });
+        delayed.parked();
+        await delayed.test.start({ ...program, source: 'lever' });
+        assert(delayed.calls.some(acceptTimed) && !delayed.calls.some(([sid]) => sid === 0x2F));
+    }
+    let initial = true;
+    const lastRead = rig({ controller: 'dual', onRequest: (sid, data) => {
+        if (sid === 0x22 && data[0] === 0xD5 && initial) { initial = false; return [0x7F, sid, 0x31]; }
+    } });
+    lastRead.parked();
+    await lastRead.test.start(program);
+    assert(lastRead.calls.some(acceptTimed) && !lastRead.calls.some(([sid]) => sid === 0x2F));
+    const silent = rig({ controller: 'g05', onRequest: (sid, data) => {
+        if (sid === 0x22 && data[0] === 0xD5) return null;
+    } });
+    silent.parked();
+    await silent.test.start(program);
+    assert(silent.calls.every(([sid]) => sid === 0x22));
+    for (const paired of [false, true]) {
+        const cold = rig({ controller: 'g05', onRequest: (sid, data, t, target) => {
+            if (sid === 0x22 && data[1] === 0xDB && (target === 0x43 || paired)) return [0x62, ...data, ...Array(75).fill(0)];
+        } });
+        cold.parked();
+        await cold.test.start(program);
+        assert.strictEqual(cold.test.status().detail, paired ? 'STB-LEARN' : 'STB-MODULE');
+        assert(cold.calls.every(([sid]) => sid === 0x22));
+    }
+    for (const offConfirmed of [true, false]) {
+        let record = null, refusedOn = false;
+        const storage = { loadPending: () => record, savePending: value => { record = value; return true; } };
+        const x6 = rig({ controller: 'g05', ...storage, onRequest: (sid, data) => {
+            if (sid === 0x2F) {
+                assert(record && record.lamps.includes(7));
+                refusedOn = true;
+                return [0x7F, sid, data[2] ? 0x13 : 0x22];
+            }
+            if (sid === 0x22 && refusedOn && !offConfirmed) return null;
+        } });
+        x6.parked();
+        await x6.test.start({ mode: 0, flashMs: 80, every: 500 });
+        assert.strictEqual(x6.test.status().detail, 'STB-FLASH · NRC 13');
+        assert(x6.test.status().note.includes('Вкл. Л'));
+        assert.deepStrictEqual(x6.calls.slice(-1), [[0x10, 1]]);
+        if (offConfirmed) {
+            assert.strictEqual(record, null);
+            assert.strictEqual(x6.calls.filter(([sid]) => sid === 0x2F).length, 1);
+            assert.strictEqual(x6.test.status().recovery, null);
+        } else {
+            assert(x6.test.status().recovery.includes('NRC 22'));
+            const next = rig({ controller: 'g05', ...storage });
+            next.parked();
+            await next.test.start(program);
+            assert.deepStrictEqual(next.calls, []);
+            await next.test.recover();
+            assert.deepStrictEqual(next.calls, [[0x2F, 0xE3, 0xB5, 0, 7, 0], [0x10, 1]]);
+            assert.strictEqual(record, null);
+        }
+    }
+    const readonly = rig({ savePending: () => false });
+    readonly.parked();
+    await readonly.test.start(program);
+    assert(readonly.calls.every(([sid]) => sid === 0x22));
     let cleanupRefused = true;
     const mixed = rig({ controller: 'g05', onRequest: (sid, data) => {
         if (!cleanupRefused || sid !== 0x2F) return undefined;
@@ -415,7 +482,7 @@ async function verifyHardware() {
     assert.strictEqual(headModules.test.status().detail, 'STB-MODULE');
 
     let beam = false, learned = null, refuseReturn = false;
-    const direct = rig({
+    const direct = rig({ controller: 'g05',
         beamSignal: () => beam,
         loadFlm: () => learned,
         saveFlm: (value) => { learned = value; },
