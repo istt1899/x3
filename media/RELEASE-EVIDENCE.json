@@ -570,5 +570,27 @@
       }
     ],
     "mgu_runtime_tested": false
+  },
+  "strelka_mayak_01320_update": {
+    "date": "2026-12-13",
+    "package_release": "waze-strelka-0.13.20",
+    "package_commit": "a23dd7226f33b6b361fa247af2cdd532dc944959",
+    "previous_catalog_sha256": "c71ac169d500e88fd26118ba3023eee49de68e9af285200aa8f192a98acfb8b1",
+    "catalog_sha256": "da85ca169481c3979a62376518605b1b853cc030af1b752a699012a45e900719",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.20"
+    },
+    "artifacts": [
+      {
+        "name": "marku_kaluga_cameras@0.13.20.tgz",
+        "size": 927261,
+        "sha256": "98ca7da55979f5e71c1933f6fdf86e2e3fe1e45c600ab28dac3661cf96cdfe58"
+      }
+    ],
+    "updater_versions": [
+      "0.8.67",
+      "0.8.82"
+    ],
+    "mgu_runtime_tested": false
   }
 }
