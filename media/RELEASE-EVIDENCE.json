@@ -47,7 +47,7 @@
   },
   "store_catalogs": {
     "istt1899/x3": {
-      "sha256": "3c36e7b16f1917f2d5ee80dede4731e0c6421db6e03dc10625e170ef0f330168"
+      "sha256": "261e9020a79df4b0194101053edb1bd052203c98141b628a77fc40648e4059c6"
     },
     "istt1899/ridetube": {
       "sha256": "0a398ba82736ac674782a2781e75c5fe59b7dc060ea010786e72e90f3b93deb4"
@@ -585,6 +585,50 @@
         "name": "marku_kaluga_cameras@0.13.20.tgz",
         "size": 927261,
         "sha256": "98ca7da55979f5e71c1933f6fdf86e2e3fe1e45c600ab28dac3661cf96cdfe58"
+      }
+    ],
+    "updater_versions": [
+      "0.8.67",
+      "0.8.82"
+    ],
+    "mgu_runtime_tested": false
+  },
+  "strelka_mayak_01321_update": {
+    "date": "2026-12-13",
+    "package_release": "waze-strelka-0.13.21",
+    "package_commit": "ef5c04fb3809e2a4b71602e4fd9e52ed6b7dc077",
+    "previous_catalog_sha256": "da85ca169481c3979a62376518605b1b853cc030af1b752a699012a45e900719",
+    "catalog_sha256": "3c36e7b16f1917f2d5ee80dede4731e0c6421db6e03dc10625e170ef0f330168",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.21"
+    },
+    "artifacts": [
+      {
+        "name": "marku_kaluga_cameras@0.13.21.tgz",
+        "size": 928299,
+        "sha256": "0a8c442d3e4e66b6dfdf43bcb630d706b3e451d51db8319be44b5112984afb09"
+      }
+    ],
+    "updater_versions": [
+      "0.8.67",
+      "0.8.82"
+    ],
+    "mgu_runtime_tested": false
+  },
+  "strelka_mayak_01322_update": {
+    "date": "2026-12-13",
+    "package_release": "waze-strelka-0.13.22",
+    "package_commit": "0ed08454f6c84fa0f7cf111d42fcb10494dddb8f",
+    "previous_catalog_sha256": "3c36e7b16f1917f2d5ee80dede4731e0c6421db6e03dc10625e170ef0f330168",
+    "catalog_sha256": "261e9020a79df4b0194101053edb1bd052203c98141b628a77fc40648e4059c6",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.22"
+    },
+    "artifacts": [
+      {
+        "name": "marku_kaluga_cameras@0.13.22.tgz",
+        "size": 929174,
+        "sha256": "ca17359f3ef30b818d778031481359e246b50a9fa65b52103fa8b20ea473584a"
       }
     ],
     "updater_versions": [
