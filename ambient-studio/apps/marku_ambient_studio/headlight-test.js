@@ -1,6 +1,6 @@
 'use strict';
 
-const { flashLengths, intervals } = require('./headlight-preview');
+const { flashLengths, intervals, cycleMs: RUN_MS, seriesPause } = require('./headlight-preview');
 const { replyTo } = require('./kit/diag');
 const flm02 = require('./flm02');
 
@@ -23,7 +23,6 @@ const HIGH = 0x05;
 const FOG = 0x08;
 const BEAMS = [0x07, 0x08];
 const FRESH_MS = 2500;
-const RUN_MS = 8000;
 const REST_MS = 10000;
 const SETUP_MS = 30000;
 const TRANSPORT_BUSY = /transport refused:.*(?:TEMPORARILY_NOT_ACCEPTED|BUSY)/i;
@@ -260,7 +259,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
                 await waitActive(run, at + program.flashMs);
                 for (const lamp of active) await setBeam(path, lamp, false);
             }
-            const pause = program.mode === 2 && (step + 1) % program.burst === 0 ? 650 : 0;
+            const pause = seriesPause(program.mode, step, program.burst);
             await waitActive(run, Math.min(at + program.every + pause, started + RUN_MS));
         }
     }
@@ -289,7 +288,7 @@ function headlightTest({ diag, hold, available, log, now = Date.now, beamSignal 
             for (const lamps of active) {
                 for (const { target, channel } of lamps) await setFlm(target, channel, 0, run);
             }
-            const pause = program.mode === 2 && (step + 1) % program.burst === 0 ? 650 : 0;
+            const pause = seriesPause(program.mode, step, program.burst);
             await waitActive(run, Math.max(at + program.every, now() + program.every - program.flashMs) + pause);
         }
     }

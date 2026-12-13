@@ -4,7 +4,7 @@ const { drawCabin } = require('./cabin');
 const { sample } = require('./lin');
 const scenes = require('./scenes');
 const { drawHeadlights } = require('./headlight-art');
-const { modes, flashLengths, intervals, orderNames, lampLabel, strobeFrames, frameAt } = require('./headlight-preview');
+const { cycleMs, modes, flashLengths, intervals, orderNames, lampLabel, strobeFrames, frameAt } = require('./headlight-preview');
 
 const { strobePrefs, strobeProgram, defaults: strobeDefaults, setting: strobeSetting, key: leverSetting } = require('./strobe-lever');
 
@@ -21,7 +21,6 @@ const presets = [
 const holds = [500, 1000, 1500, 2000];
 const defaultTimes = [1000, 1000, 1000, 1000];
 const sections = [[0, 'Фары и эффекты', 246], [1, 'Салон', 153], [2, 'Проверка', 188]];
-const previewScale = 4;
 const zoneNames = { upper: 'Верхняя зона', lower: 'Нижняя зона' };
 const model = sample();
 const C = {
@@ -40,6 +39,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
     const { settings } = ctx;
     let section = 0, frame = 0, report = null, saved = false, zone = null;
     let lastEdit = null, lastCabin = null, elapsed = 0, started = null;
+    let lastPreviewFrame = -1, previewScale = 1, screenOrder = 0;
     let showStrobe = false, showGuide = false, confirmation = 0, testPreview = null, previewFinished = false;
     const { headlights } = vehicle;
     let strobe = strobePrefs(settings), saveError = '';
@@ -75,11 +75,21 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
         showGuide = !showGuide;
     }
     function configure(key, value) {
+        const previous = testPreview;
         resetPreview();
-        saveStrobe(strobeSetting, { ...strobe, [key]: value });
+        if (key === 'scale') previewScale = value;
+        else if (key === 'order') screenOrder = value;
+        else if (!saveStrobe(strobeSetting, { ...strobe, [key]: value })) return;
+        if (key === 'mode') screenOrder = 0;
+        if (!previous) return;
+        if (previous.started !== null) playStrobe();
+        else if (key !== 'mode') {
+            const steps = previewSteps();
+            testPreview = { steps, started: null, index: Math.min(previous.index, steps.length - 1) };
+        }
     }
     function previewSteps() {
-        return strobeFrames(strobe.mode, strobe.burst, strobe.order, flashLengths[strobe.flash],
+        return strobeFrames(strobe.mode, strobe.burst, screenOrder, flashLengths[strobe.flash],
             intervals[strobe.rate], strobe.mode === 0 && strobe.fog);
     }
     function playStrobe() {
@@ -90,7 +100,10 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
     function previewIndex() {
         if (!testPreview) return -1;
         if (testPreview.started === null) return testPreview.index;
-        const index = frameAt(testPreview.steps, (Date.now() - testPreview.started) / previewScale);
+        const elapsedMs = (Date.now() - testPreview.started) / previewScale;
+        const span = testPreview.steps.reduce((sum, step) => sum + step.ms, 0);
+        const limit = strobe.mode === 3 ? span : cycleMs;
+        const index = elapsedMs >= 0 && elapsedMs < limit ? frameAt(testPreview.steps, elapsedMs % span) : -1;
         if (index >= 0) return index;
         resetPreview();
         previewFinished = true;
@@ -264,11 +277,15 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
             const hardware = showStrobe ? hardwareStatus() : null;
             if (hardware && hardware.busy && testPreview) resetPreview();
             const previewFrame = showStrobe ? previewIndex() : -1;
+            lastPreviewFrame = previewFrame;
             const step = testPreview && previewFrame >= 0 ? testPreview.steps[previewFrame] : null;
             const playing = testPreview && testPreview.started !== null;
             const mask = showStrobe ? (step ? step.mask : 0) : (xs[frameIndex] || 0);
             title('Фары BMW', 48, 158);
-            label('Экранный предпросмотр', 575, 158, 22, C.accent, 'right');
+            if (showStrobe && !showGuide) {
+                button(296, 125, 283, 44, previewScale === 1 ? 'Предпросмотр · 1×' : 'Замедленно · ¼×',
+                    'strobe-scale', () => configure('scale', previewScale === 1 ? 4 : 1), { enabled: !hardware.busy });
+            } else label('Экранный предпросмотр', 575, 158, 22, C.accent, 'right');
             cv.roundRect(48, 177, 531, 220, 10, C.stage);
             drawHeadlights(cv, mask);
             if (mask & 48) label('Вид сзади', 565, 382, 21, C.dim, 'right');
@@ -356,12 +373,15 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                 if (strobe.mode === 2) {
                     button(641, 302, 290, 45, 'Вспышек в серии · ' + strobe.burst, 'strobe-burst',
                         () => configure('burst', strobe.burst % 3 + 1), { enabled: !hardware.busy });
-                    button(946, 302, 290, 45, 'На экране · ' + orderNames[strobe.order], 'strobe-order',
-                        () => configure('order', (strobe.order + 1) % orderNames.length), { enabled: !hardware.busy });
+                    button(946, 302, 290, 45, screenOrder ? 'На экране · ' + orderNames[screenOrder] : 'Как на BMW · Обе', 'strobe-order',
+                        () => configure('order', (screenOrder + 1) % orderNames.length), { enabled: !hardware.busy });
                 }
                 button(1251, 302, 291, 45, leverOn ? 'Рычаг · Вкл' : 'Рычаг · Выкл', 'strobe-lever',
                     toggleLever, { selected: leverOn, enabled: !!lever || ctx.preview });
-                const previewNote = playing ? 'Идёт экранный тест · замедлен в 4 раза' : step
+                const duty = Math.round(100 * flashLengths[strobe.flash] / intervals[strobe.rate]);
+                const previewNote = playing ? (strobe.mode === 2 && screenOrder ? 'Только экран' :
+                    previewScale === 1 ? 'В реальном темпе' : 'В 4 раза медленнее') +
+                    ' · свет ' + duty + '% периода · пауза ' + (intervals[strobe.rate] - flashLengths[strobe.flash]) + ' мс' : step
                     ? 'Покадровый просмотр' : previewFinished
                     ? 'Экранный тест завершён' : strobe.mode === 2 ? 'Обе фары вспыхивают сериями с паузами' :
                         strobe.mode === 1 ? 'На BMW нужны раздельные выходы фар' :
@@ -374,7 +394,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                                 screenOnly ? 'Световое шоу доступно на экране' :
                                     (hardware.note || hardware.blocked) || (leverOn ? 'Потяните и отпустите рычаг дальнего 3 раза' :
                                          'Включите «Рычаг» для запуска тройным морганием'));
-                label(hardware.recovery && hardware.note ? hardware.note : previewNote, 641, 372, 22, C.dim);
+                label(hardware.recovery && hardware.note && !step ? hardware.note : previewNote, 641, 372, 22, C.dim);
                 label(statusNote, 641, 408, 22, saveError || hardware.fault || hardware.recovery ? C.fault : confirming ? C.warm : C.dim);
                 if (hardware.note && hardware.blocked && hardware.blocked.startsWith('Повтор') && !screenOnly && !hardware.busy) {
                     label(hardware.blocked, 1542, 372, 20, C.dim, 'right');
@@ -391,7 +411,7 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
                             (hardware.busy || (!screenOnly && !hardware.blocked)), selected: confirming,
                     });
                 }
-                button(1026, 424, 270, 53, playing ? 'Остановить предпросмотр' : 'Предпросмотр',
+                button(1026, 424, 270, 53, playing ? 'Стоп на экране' : 'Предпросмотр',
                     'strobe-play', playStrobe, { enabled: !hardware.busy });
                 button(1308, 424, 234, 53, 'Как включить', 'strobe-guide', toggleGuide, { enabled: !hardware.busy });
                 return;
@@ -538,8 +558,10 @@ function lightStudio(ctx, control, lights, redraw, go, vehicle = {}) {
         }
     }
 
+    draw.previewChanged = () => showStrobe && testPreview && testPreview.started !== null &&
+        previewIndex() !== lastPreviewFrame;
     draw.moving = () => section === 0 && (started !== null || showStrobe);
-    draw.leave = () => { openStrobe(false); zone = null; saved = false; };
+    draw.leave = () => { screenOrder = 0; openStrobe(false); zone = null; saved = false; };
     return draw;
 }
 

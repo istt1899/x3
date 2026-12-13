@@ -466,7 +466,7 @@ mgu.run({
             const due = (moving && page <= 1 || studioMoving) &&
                 Date.now() - movedAt >= (studioMoving ? 100 : MOVE_DRAW_MS);
             if (due) movedAt = Date.now();
-            return dirty || due ? render() : null;
+            return dirty || due || (studioMoving && drawStudio.previewChanged()) ? render() : null;
         };
 
         // the colour ring and the brightness dial under a finger (Colour tab): 'ring' or 'dial', else null
@@ -529,7 +529,7 @@ mgu.run({
             dirty = true;
         });
         ctx.onLayout(() => { dirty = true; });
-        ctx.loop('MAIN', 8, tick);
+        ctx.loop('MAIN', 30, tick);
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
     },
 });

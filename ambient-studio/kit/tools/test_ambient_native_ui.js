@@ -179,6 +179,15 @@ async function verify(screen, output) {
         assert(!target('strobe-prev-frame') && !target('strobe-next-frame'), 'The guide hides frame controls');
         pressTarget('strobe-guide');
         await waitFor(() => target('strobe-play'), 'return to strobe by controller');
+        touchTarget('strobe-play');
+        pressTarget('strobe-flash');
+        touchTarget('strobe-rate');
+        pressTarget('strobe-lamps');
+        await captureSection('strobe', 'strobe-live');
+        touchTarget('strobe-scale');
+        await captureSection('strobe', 'strobe-slow');
+        pressTarget('strobe-scale');
+        touchTarget('strobe-play');
         touchTarget('strobe-mode2');
         await waitFor(() => target('strobe-burst') && target('strobe-order'), 'burst controls');
         touchTarget('strobe-mode1');

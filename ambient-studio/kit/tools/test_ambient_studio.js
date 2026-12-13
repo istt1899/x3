@@ -117,6 +117,37 @@ function verifyFramePreview() {
         assert(!ui.target(prev) && !ui.target(next), 'The guide hides frame controls');
         ui.press('strobe-guide');
         assert(!ui.target(prev) && ui.target(next), 'Returning from the guide starts with an idle preview');
+        ui.press('strobe-mode0');
+        ui.press('strobe-play');
+        const expectAt = (ms, caption) => {
+            now += ms;
+            ui.draw();
+            assert(ui.captions.includes(caption), caption + ' after ' + ms);
+        };
+        expectAt(79, 'Обе включены');
+        expectAt(1, 'Обе выключены');
+        ui.press('strobe-flash');
+        expectAt(99, 'Обе включены');
+        expectAt(1, 'Обе выключены');
+        ui.press('strobe-rate');
+        ui.press('strobe-lamps');
+        expectAt(332, 'Обе выключены');
+        expectAt(1, 'Противотуманки');
+        ui.press('strobe-scale');
+        expectAt(399, 'Обе включены');
+        expectAt(1, 'Обе выключены');
+        ui.press('strobe-scale');
+        ui.press('strobe-mode2');
+        expectAt(333, 'Обе включены');
+        expectAt(982, 'Обе выключены');
+        expectAt(1, 'Обе включены');
+        ui.press('strobe-burst');
+        expectAt(666, 'Обе включены');
+        expectAt(7334, 'Экранный тест завершён');
+        ui.press(next);
+        ui.press('strobe-flash');
+        expectAt(8000, 'Кадр 1 из 12 · 150 мс');
+        assert.deepStrictEqual(commands, [], 'Live edits, frame steps and rescaling are local only');
     } finally {
         Date.now = realNow;
         if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -169,7 +200,7 @@ function verifyPlayback() {
         ui.press('strobe-mode1');
         ui.press('strobe-play');
         assert(ui.captions.includes('Левая включена'));
-        now += 2000;
+        now += 500;
         ui.draw();
         assert(ui.captions.includes('Правая включена'));
         ui.press('strobe-play');
