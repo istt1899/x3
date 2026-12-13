@@ -241,6 +241,7 @@ function apply(v,context) {
     const placement=v.page==='calibration'&&index===0;
     v.buttons.push(placement?Object.assign(nav('cameraCardSave','Готово',24,190),{source:'cameraCardSave'}):
         nav('atlasBack','Назад',24,190));
+    if(placement)v.buttons.push(nav('atlasTogglePreview',v.previewButton,245,425));
     if(index>0)v.buttons.push(nav('atlasSheet:'+(index-1),
         v.page==='main'?all[index-1][0]:'Назад по разделу',762,394));
     if(index+1<all.length)v.buttons.push(nav('atlasSheet:'+(index+1),

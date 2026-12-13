@@ -138,7 +138,7 @@ function atlasSamples(contents, calibration) {
 }
 function stateNow() {
     const phase=el('phase').value,distance=Number(el('distance').value),now=Date.now();
-    const speed=phase==='stop'?0:phase==='gps'?null:47, held=phase==='gps';
+    const speed=['park','stop'].includes(phase)?0:phase==='gps'?null:47, held=phase==='gps';
     const canWarn=['approach','stop','gps'].includes(phase)&&saved.enabled&&distance<=saved.alertPreferences.warningDistanceM&&
         (saved.alertPreferences.cameraTypes.speed||saved.alertPreferences.cameraTypes.lane);
     const fix=roadPosition(distance,phase==='parallel');
@@ -250,9 +250,9 @@ function configure(out) {
     if(test&&test!==out)test=null;
     if(page!=='calibration')go('calibration');
     target=out;panel=emptyPanel();selected='';
-    if(el('phase').value!=='stop'||timer){
+    if(el('phase').value!=='park'||timer){
         stopPlay();
-        el('phase').value='stop';
+        el('phase').value='park';
         say('Симуляция поездки приостановлена. Можно настроить выбранный экран.');
     }
 }
@@ -425,7 +425,7 @@ function render() {
     el('metres').textContent=el('phase').value==='gps'?'—':el('distance').value+' м';
     el('limit-note').textContent=notes[el('limit').value];
     const phase=el('phase').value;
-    el('distance').disabled=['stop','gps','passed','idle','parallel'].includes(phase);
+    el('distance').disabled=['park','stop','gps','passed','idle','parallel'].includes(phase);
     el('back').disabled=outside;
     el('prev').disabled=el('next').disabled=outside;
     // Exposed DOM state is also useful to assistive technologies and offline verification.
@@ -468,14 +468,26 @@ function execute(command){
         selected=panel.edit&&!updated.edit?'atlasEdit:'+panel.edit:'';
         panel=updated;return;
     }
+    if(command==='quickMap'||command==='quickHud'){
+        configure(command==='quickMap'?'map':'hud');atlasDraft={id:'simulator',revision:0,scale:null,cards:{}};return;
+    }
+    if(command==='atlasTogglePreview'){
+        atlasDraft=atlasDraft?null:{id:'simulator',revision:0,scale:null,cards:{}};
+        atlasMessage=atlasDraft?'':'Тест скрыт';return;
+    }
     if(command==='atlasCameraOpen'){
         const from=page;
         if(from!=='cameraDetail')go('cameraDetail');
-        panel={...emptyPanel(),cameraOutput:'all',cameraFrom:from};selected='atlasPreviewStart';return;
+        panel={...emptyPanel(),cameraOutput:'all',cameraFrom:from};selected='atlasAxisTarget';
+        if(lastState.actions.displayTest.allowed&&!lastState.alert)atlasDraft={id:'simulator',revision:0,scale:null,cards:{}};
+        return;
     }
     if(panel.cameraOutput){
         if(command==='atlasCameraClose'){back();return;}
-        if(command==='atlasCameraSlider'){panel.cameraAdjust=!panel.cameraAdjust;return;}
+        if(command==='atlasAxisTarget'){target=target==='map'?'hud':'map';panel.cameraAdjust=null;return;}
+        if(['atlasCameraSlider','atlasAxisx','atlasAxisy'].includes(command)){
+            panel.cameraAdjust=panel.cameraAdjust===sourceButton.source?null:sourceButton.source;return;
+        }
         if(command==='atlasPreviewStart'){
             atlasDraft={id:'simulator',revision:0,scale:null,cards:{}};atlasMessage='';return;
         }
@@ -638,7 +650,7 @@ function stopPlay(){clearInterval(timer);timer=null;el('play').textContent='▶ 
 function changedScene(){
     stopPlay();const phase=el('phase').value;
     if(phase==='passed')el('distance').value='0';
-    if(phase!=='stop'&&test){test=null;say('Стояночный тест завершён при смене движения.');}
+    if(!['park','stop'].includes(phase)&&test){test=null;say('Стояночный тест завершён при смене движения.');}
     render();
 }
 el('play').onclick=()=>{

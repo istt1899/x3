@@ -30,7 +30,7 @@ const contentLeft=home.railWidth, contentScale=(width-contentLeft)/width;
 const localX=x=>(x-contentLeft)/contentScale;
 function rectInContent(r){return Object.assign({},r,{x:contentLeft+r.x*contentScale,w:r.w*contentScale});}
 function targets(page,view) {
-    if(page==='trip')return home.menuTargets();
+    if(page==='trip')return home.menuTargets(view);
     const local=(view.buttons||[]).map(button=>{
         const target=rectInContent(button);
         if(button.track)target.track=rectInContent(button.track);
@@ -183,6 +183,7 @@ class Stage {
     }
     set(page,view,signature) {
         const changed=this.page!==page;
+        if(changed||page==='cameraDetail'&&!view.cameraOutput)this.nativeEditing=false;
         const resumed=this.suspended;
         if(changed){
             if(page && this.page) this.suspendInput();
@@ -202,7 +203,15 @@ class Stage {
         this.suspended=true;this.inputPaused=true;this.inputFrame=false;
         this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;
     }
+    keepNativeEditor() {
+        // A late SHOW must not remove the slider that iDrive is editing.
+        if(this.nativeEditing||this.isInteractive())return;
+        this.nativeEditing=true;
+        this.forgetForeground();
+        try{this.release();}finally{this.disconnectRenderer();}
+    }
     beginVisit() {
+        this.nativeEditing=false;
         this.rendererStalled=false;
     }
     retryOnReturn() {
@@ -211,7 +220,7 @@ class Stage {
         if(this.rendererStalled && this.page)this.rendererStalled=false;
     }
     findRenderer() {
-        if(this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
+        if(this.nativeEditing || this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
         try {
             if(!this.driver)this.driver=kitFile('renderd.js').RenderClient;
             if(this.driver.available()){
@@ -350,6 +359,17 @@ class Stage {
         if(this.foregroundTimer.unref)this.foregroundTimer.unref();
     }
     present() {
+        try{this.presentFrame();}
+        catch(error){
+            if(this.log)this.log.warn('Mayak: native controls after frame failure: '+error.message);
+            this.rendererStalled=true;
+            this.forgetForeground();
+            try{this.release();}catch(ignore){}
+            try{this.disconnectRenderer();}catch(ignore){}
+            this.invalidate();
+        }
+    }
+    presentFrame() {
         if(this.suspended || this.recoveringForeground)return;
         const gpu=this.gpu;
         if(!this.owns()){

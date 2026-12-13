@@ -20,7 +20,19 @@ function measure(value, unit, digits) {
     const number = digits === undefined ? String(value) : value.toFixed(digits);
     return number.replace('.', ',') + (unit ? ' ' + unit : '');
 }
-function cards(page, state, version) {
+function readiness(state,parking) {
+    if(!state)return 'Нет связи с сервисом камер';
+    if(parking)return parking.indexOf('селектор')>=0 && parking.indexOf('Ожидаю')>=0?'Ожидаю сигнал P от BMW':'Переведите селектор в P';
+    if(state.alert)return 'Сейчас показано предупреждение';
+    if(state.displayTest && state.displayTest.active)return 'Идёт тест отдельного экрана';
+    if(!state.capabilities || !state.capabilities.layoutPreview)return 'Предпросмотр недоступен';
+    const a=state.actions&&state.actions.displayTest;
+    if(!a)return 'Ожидаю ответ сервиса';
+    if(!a.allowed)return {STATIONARY_UNKNOWN:'Нет свежих данных о скорости',MOVING:'Остановите автомобиль',
+        MOTION_CONFLICT:'Данные о скорости расходятся',OUTPUTS_OFF:'Включите HUD или приборы'}[a.code]||a.reason||'Тест недоступен';
+    return state.layoutPreview?'Идёт настройка экранов':'Можно начать тест';
+}
+function cards(page, state, version, parking) {
     const s = state || {}, fix = s.gpsFix || {}, clock = s.clock || {};
     const valid = Number.isFinite(fix.lat) && Math.abs(fix.lat) <= 90 &&
         Number.isFinite(fix.lon) && Math.abs(fix.lon) <= 180;
@@ -46,11 +58,19 @@ function cards(page, state, version) {
         return [['Предупреждение', ride.text.tripCameraStatus], ['Камера', ride.active ? ride.text.tripCameraIdentity : missing],
             ['Дистанция', measure(ride.distance, 'м')], ['Лимит', trip.limitText(trip.approachLimit(ride.active ? s.alert : null)).replace(/^Лимит[: ]+/, '')],
             ['Подход', ride.active ? ride.text.tripCameraRoad : missing], ['Основание лимита', ride.active ? ride.text.tripCameraEvidence.replace(/^Основание: /, '') : missing]];
-    case '3':
-        return [['Проекция HUD', flag(out.hud)], ['Приборная панель', flag(out.cluster)],
-            ['Состояние HUD', text((layers.hud || {}).state)], ['Состояние приборов', text((layers.map || {}).state)],
-            ['Связь с renderer', text(layers.connection)], ['Тест изображения', s.displayTest && typeof s.displayTest.active === 'boolean' ?
-                (s.displayTest.active ? 'Активен' : 'Остановлен') : missing]];
+    case '3': {
+        const session=s.layoutPreview, test=s.displayTest||{}, result=s.layoutPreviewResult||{};
+        const waiting=session||test.active||s.alert, matched=session&&session.session===result.session&&session.revision===result.revision;
+        const status=key=>{
+            const item=matched&&result.outputs&&result.outputs[key];
+            if(item)return {connecting:'Подключение',unavailable:'Отказ вывода',unconfirmed:'Кадр не подтверждён',waiting:'Ожидание кадра',disabled:'Выключен'}[item.frame]||missing;
+            return waiting?text((layers[key]||{}).state):'В ожидании';
+        };
+        return [['Проекция HUD',flag(out.hud)],['Приборная панель',flag(out.cluster)],
+            ['Состояние HUD',status('hud')],['Состояние приборов',status('map')],
+            ['Канал вывода',!state?missing:!waiting?'В ожидании теста':layers.connection==='ready'?'Подключён':'Нет связи'],
+            ['Тест изображения',readiness(state,parking)]];
+    }
     case '5':
         return [['Регион', regionLabel], ['Версия базы', text(db.version)], ['Записи базы', count],
             ['Источник', text(db.source)], ['Дата базы', text(db.updated || db.generatedAt || db.sourceTimestamp)],
@@ -96,3 +116,5 @@ function drawCards(cv, rows, top, bottom, colors, words) {
     });
 }
 module.exports = {tabs, cards, drawCards};
+
+module.exports.readiness=readiness;

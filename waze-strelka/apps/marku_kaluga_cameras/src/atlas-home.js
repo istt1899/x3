@@ -29,15 +29,19 @@ function railTargets(page) {
 const cameraButton = button('tripCamera', 'Открыть камеру', railWidth + 680, 135, 588, 58);
 const mapButton = button('tripMaps', 'Проверить вывод карты', railWidth + 680, 247, 588, 54);
 const regionsButton = button('tripDatabase', 'Открыть базы', railWidth + 680, 359, 588, 54);
-const editButton = button(scene.open, 'Настроить размер', railWidth + 44, 407, 484, 54);
+const editButton = button(scene.open, 'Размер и положение', railWidth + 44, 407, 484, 54);
 const exitButton = button('atlasExit', 'Выход', 1412, 12, 145, 45);
-function menuTargets() {
-    return [cameraButton, mapButton, regionsButton, editButton, exitButton].concat(railTargets('trip'));
+const instruments=button('quickMap','Тест на приборах',railWidth+44,248,528,62);
+const projection=button('quickHud','Тест на HUD',railWidth+44,322,528,62);
+function menuTargets(view) {
+    const first = view && !view.active ? [instruments,projection] : [];
+    return [cameraButton,mapButton,regionsButton,editButton].concat(first,[exitButton],railTargets('trip'));
 }
 
-function model(state, version, centralScale, phoneStatus, regionStatus) {
+function model(state, version, centralScale, phoneStatus, regionStatus, parking) {
     const ride = scene.model(state, version, centralScale);
     return Object.assign(ride, {
+        check: require('./atlas-diagnostics.js').readiness(state,parking),
         phoneStatus: phoneStatus || 'Ожидание данных о подключении',
         regionStatus: regionStatus || ride.region || 'Ожидание данных базы'
     });
@@ -77,9 +81,12 @@ function drawHome(c, v, focus) {
     label(c, 'Поездка', x + 44, 49, 37, p.text, true);
     if (v.active) scene.hero(c, v, x + 23, 91, 603, 296);
     else {
-        c.hero(x, 69, 651, 451);
-        label(c, 'Камеры', x + 44, 150, 46, p.text, true, 560);
-        label(c, scene.phases[v.phase] || 'Поездка', x + 44, 258, 44, p.ink, true, 565);
+        c.roundRect(x+24,88,578,395,16,p.panel);
+        label(c,'Проверка уведомлений',x+44,138,33,p.text,true,535);
+        label(c,v.check,x+44,187,25,p.ink,true,532);
+        label(c,'Положение и размер можно менять в режиме P',x+44,222,21,p.dim,false,532);
+        drawButton(c,instruments,focus,true);
+        drawButton(c,projection,focus);
     }
     drawButton(c, editButton, focus);
 
@@ -92,7 +99,7 @@ function drawHome(c, v, focus) {
         const y = 74 + i * 112;
         label(c, title, x + 681, y + 34, 20, p.dim);
         label(c, status, x + 681, y + 58, 24, p.text, false, 585);
-        drawButton(c, action, focus, i === 0);
+        drawButton(c, action, focus, v.active && i === 0);
         if (i < 2) c.line(x + 681, y + 122, x + 1268, y + 122, 1, p.line);
     });
     const output = v.outputs.split(' • ');
@@ -109,7 +116,7 @@ function drawSummary(c, v, title) {
     label(c, title || scene.phases[v.phase] || 'Поездка', 28, 54, 40, p.text, true, 490);
     label(c, v.active ? v.typeLabel : v.street || v.region || 'Маяк', 28, 103, 26, p.dim, v.active, 490);
     if (v.active) scene.drawDirection(c, v, 28, 151, 482, 23);
-    else label(c, v.text.tripCameraStatus, 28, 170, 27, p.text, false, 485);
+    else label(c, v.check || v.text.tripCameraStatus, 28, 170, 27, p.text, false, 485);
     if (v.nextCamera) label(c, v.nextCamera, 28, 186, 20, scene.alertColors.dim, false, 485);
     const unknownLimit = v.limitScope === 'conflict' ? 'Расхождение' : 'Нет данных';
     const metrics = [

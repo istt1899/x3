@@ -346,24 +346,40 @@ function editor(v,context){
         roadConfirmed:true,limitKmh:60,speedKmh:48,captureDirectionVerified:true,captureDirection:'front'};
     v.sample=model(Object.assign({},state,{alert:example,nextAlert:null,enabled:true,gpsMotion:{state:'moving',speedKmh:48},
         vehicleMotion:{}}),context.version,pct);
+    const output=context.target==='map'?'map':'hud';
+    v.positionTarget=output;
     v.previewActive=!!live;v.previewStarting=!!local.starting;
     v.previewOverride=local.scale||null;v.previewCards=samples.cards||live&&live.cards||{};
     v.previewNeutral=!!samples.cards;v.previewProfiles=live&&live.profiles||state.cardLayout||{};
     v.previewDetails=state.rendererDetails||{};
-    v.previewOutputs=state.layoutPreviewResult&&state.layoutPreviewResult.session===local.id?state.layoutPreviewResult.outputs:null;
-    if(context.atlasPanel.cameraAdjust&&enabled)v.edit={name:'cameraCardScale',label:'Размер уведомления',value:pct+' %',step,max};
+    v.previewOutputs=state.layoutPreviewResult&&state.layoutPreviewResult.session===local.id&&live&&state.layoutPreviewResult.revision===live.revision?state.layoutPreviewResult.outputs:null;
+    const profile=v.previewProfiles[output]||{}, targetName=output==='map'?'Приборы':'HUD';
+    const axis=(key,label,x)=>{
+        const value=profile[key], source='cameraCard'+key.toUpperCase();
+        return {command:'atlasAxis'+key,label,source,kind:'slider',x,y:304,w:536,h:64,max:200,
+            value:Number.isFinite(value)?value/10+' %':'—',step:Number.isFinite(value)?Math.round(value/5):0,
+            track:{x:x+23,y:349,w:490,h:8,wide:true},enabled:enabled&&Number.isFinite(value)};
+    };
     v.parkingReason=parking;
-    v.feedback=parking||local.message||(!connected?'Сервис предпросмотра недоступен.':!guard.allowed?guard.reason:
-        local.starting?'Подключаю предпросмотр…':local.saving?'Сохраняю размер…':'');
+    const refusal=['map','hud'].find(k=>v.previewOutputs&&v.previewOutputs[k]&&v.previewOutputs[k].frame==='unavailable');
+    const blocked=parking||(!connected?'Нет связи с сервисом предпросмотра':state.alert?'Дорожное предупреждение имеет приоритет':
+        state.displayTest&&state.displayTest.active?'Сначала завершите отдельный тест':!guard.allowed?guard.reason:'');
+    v.feedback=blocked||local.message||(refusal?(refusal==='map'?'Приборы':'HUD')+' · '+(v.previewOutputs[refusal].reason||'Вывод недоступен'):
+        local.starting?'Подключаю экраны…':local.saving?'Сохраняю размер…':context.positionError||'');
     const btn=(command,label,x,y,w,extra)=>Object.assign({command,label,enabled:true,x,y,w,h:52},extra);
     v.buttons=[
-        btn('atlasCameraSlider','Размер уведомления на трёх экранах',24,335,1540,{kind:'slider',source:'cameraCardScale',step,max,enabled,value:pct+' %',
-            track:{x:575,y:359,w:794,h:8,wide:true}}),
-        btn('atlasPreviewHud','Положение на HUD',24,438,375),
-        btn('atlasPreviewMap','Положение на приборах',413,438,435),
-        btn('atlasPreviewSave','Сохранить размер',862,438,390,{enabled:enabled&&local.revision>0}),
-        btn('atlasCameraClose','Назад',1266,438,298)
+        btn('atlasCameraSlider','Размер на трёх экранах',24,241,1540,{kind:'slider',source:'cameraCardScale',step,max,enabled,value:pct+' %',
+            track:{x:575,y:263,w:794,h:8,wide:true}}),
+        btn('atlasAxisTarget',targetName+' · сменить',24,310,430),
+        axis('x','Влево / вправо',474),axis('y','Вверх / вниз',1028),
+        btn('atlasPreviewHud','Параметры HUD',24,442,307),
+        btn('atlasPreviewMap','Параметры приборов',342,442,370),
+        btn('atlasTogglePreview',state.displayTest&&state.displayTest.active?'Завершить':local.id?'Скрыть тест':local.message?'Повторить':'Тест',725,442,257,{enabled:!local.saving}),
+        btn('atlasPreviewSave','Сохранить размер',994,442,351,{enabled:enabled&&local.revision>0}),
+        btn('atlasCameraClose','Назад',1356,442,208)
     ];
+    const editing=v.buttons.find(b=>b.kind==='slider'&&b.enabled&&b.source===context.atlasPanel.cameraAdjust);
+    if(editing)v.edit={name:editing.source,label:editing.label,value:editing.value,step:editing.step,max:editing.max};
     return v;
 }
 function button(c,b,focus) {
@@ -386,7 +402,7 @@ function physicalStatus(v,target){
     const name=v.ride.outputProfiles[target], d=v.previewDetails[target]||{};
     if(name.enabled!==true)return name.enabled===false?'Выключен':'Выход неизвестен';
     if(v.previewStarting)return 'Ожидание запуска';
-    if(!v.previewActive)return 'Готов к тесту';
+    if(!v.previewActive)return v.feedback?'Тест не запущен':'Готов к тесту';
     const outcome=v.previewOutputs&&v.previewOutputs[target];
     if(outcome)return {disabled:'Выключен',connecting:'Подключение рендерера',unavailable:'Недоступен',
         unconfirmed:'Кадр не подтверждён',waiting:'Ожидание вывода'}[outcome.frame]||'Ожидание вывода';
@@ -414,8 +430,11 @@ function sampleFrame(c,options,x,y,w,h){
     return known?'':'Размер экрана неизвестен';
 }
 function drawPhysical(c,v,target,x,y,w,h,pct){
-    const d=v.previewDetails[target]||{}, profile=v.previewProfiles[target], card=v.previewCards[target];
+    const d=v.previewDetails[target]||{}, profile=Object.assign({},v.previewProfiles[target]), card=v.previewCards[target];
+    if(target===v.positionTarget && v.sliderPreview && /^cameraCard[XY]$/.test(v.sliderPreview.source))
+        profile[v.sliderPreview.source.slice(-1).toLowerCase()]=v.sliderPreview.step*5;
     c.roundRect(x,y,w,h,12,C.panel);
+    if(target===v.positionTarget)c.strokeRoundRect(x,y,w,h,12,3,C.accent);
     text(c,screens[target],x+16,y+27,24,w-28,C.text,true);
     const note=sampleFrame(c,{target,card,profile:pct&&profile?Object.assign({},profile,{scalePct:pct}):profile,
         canvas:d.layout&&d.layout.canvas,neutral:v.previewNeutral},x+12,y+35,w-24,h-61);
@@ -429,7 +448,7 @@ function editorDraw(c,v,focus) {
     const pct=draft===null?parseInt(slider.value,10):75+5*draft;
     text(c,v.title,28,55,39,1190,C.text,true);
     text(c,'Образцы · физический тест на стоянке',1556,55,22,590,C.dim,false,'right');
-    const x=24,y=85,w=497,h=221;
+    const x=24,y=74,w=497,h=154;
     c.roundRect(x,y,w,h,12,C.panel);
     text(c,screens.center,x+16,y+27,24,w-28,C.text,true);
     if(v.sample&&c.subscene){
@@ -440,17 +459,21 @@ function editorDraw(c,v,focus) {
     const mirrorScale=draft===null?v.previewOverride:pct;
     drawPhysical(c,v,'map',x+518,y,w,h,mirrorScale);
     drawPhysical(c,v,'hud',x+1036,y,w,h,mirrorScale);
-    if(v.feedback)text(c,v.feedback,27,413,19,1515,C.amber);
-    else if(v.edit)text(c,'Поворот iDrive меняет размер. Нажмите, чтобы закончить.',27,413,19,1515,C.dim);
+    const message=v.feedback||(v.edit?'Поверните iDrive. Нажмите для выхода.':'Положение сохраняется отдельно для каждого экрана');
+    text(c,message,27,413,23,1515,v.feedback?C.amber:C.dim);
     v.buttons.forEach(b=>{
         if(b.kind==='slider'){
-            const current=draft===null?b.step:draft, bar=b.track, travel=bar.w*current/b.max;
+            const current=v.sliderPreview&&v.sliderPreview.source===b.source?v.sliderPreview.step:b.step;
+            const bar=b.track, travel=bar.w*current/b.max, axis=b.source!=='cameraCardScale';
             c.roundRect(b.x,b.y,b.w,b.h,8,b.enabled?C.panel:C.bg);
-            text(c,b.label,b.x+20,b.y+34,24,505,C.text,true);
+            if(focus===b.command)c.strokeRoundRect(b.x,b.y,b.w,b.h,8,3,C.accent);
+            const baseline=b.y+(axis?27:34);
+            text(c,b.label,b.x+20,baseline,24,axis?320:505,b.enabled?C.text:C.off,true);
             c.roundRect(bar.x,bar.y,bar.w,8,4,C.road);
             if(travel>0)c.roundRect(bar.x,bar.y,travel,8,Math.min(4,travel/2),C.accent);
-            c.circle(bar.x+travel,bar.y+4,9,C.accent);
-            text(c,pct+' %',b.x+b.w-20,b.y+34,25,143,C.text,true,'right');
+            c.circle(bar.x+travel,bar.y+4,9,b.enabled?C.accent:C.off);
+            const value=current===b.step?b.value:(axis?current/2:pct)+' %';
+            text(c,value,b.x+b.w-20,baseline,25,143,C.text,true,'right');
         }else button(c,b,focus);
     });
 }

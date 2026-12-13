@@ -111,7 +111,7 @@ function model(page, input) {
         const row=key=>written['cameraDiag_'+key]||(initial&&initial[key])||' ';
         const selectedTab=current===0 && context.diagnosticService ? 'service' : current===4 ? '3' : String(current);
         const tabs=diagnosticCards.tabs.map(([id,label])=>({command:'atlasDiagnostic:'+id,label,selected:id===selectedTab}));
-        v.diagnosticCards=diagnosticCards.cards(selectedTab,state,context.version);
+        v.diagnosticCards=diagnosticCards.cards(selectedTab,state,context.version,context.parkingReason);
         v.report={title:row('page'),tabs,selected:current,lines:[],command:row('command'),more:row('commandMore')};
         for(let i=1;i<=diagnostics.PAGE_ROWS;i++)v.report.lines.push(row('row'+i));
     }else if(page==='diagnosticPhoto'){
@@ -159,6 +159,16 @@ function model(page, input) {
         const c=calibrationModel(context,target), profile=c.profile||{};
         v.title='Уведомление · '+display;
         v.calibration=c;
+        const local=context.layoutEditor||{}, result=live.layoutPreviewResult||{}, session=live.layoutPreview;
+        const own=local.id && session && session.session===local.id && result.session===local.id && result.revision===session.revision;
+        const outputState=own&&result.outputs&&result.outputs[target];
+        v.previewButton=live.displayTest&&live.displayTest.active?'Завершить тест':local.id?'Скрыть тест':local.message?'Повторить тест':'Показать тест';
+        v.previewStatus=context.parkingReason||(!state?'Нет связи с сервисом камер':
+            live.alert?'Дорожное предупреждение имеет приоритет':
+            !c.test.allowed?c.test.reason:local.message|| (outputState?({
+            disabled:'Выход выключен',connecting:'Подключаю экран…',waiting:'Ожидаю вывод…',
+            unavailable:'Отказ вывода · '+(outputState.reason||'экран недоступен'),unconfirmed:'Кадр не подтверждён. Проверьте экран.'})[outputState.frame]:
+            local.id?'Ожидаю ответ экрана…':diagnosticCards.readiness(state)));
         const renderer=(live.rendererDetails||{})[target]||{};
         v.preview={x:profile.x,y:profile.y,size:profile.scalePct,brightness:profile.brightnessPct,opacity:profile.opacityPct,
             canvas:renderer.layout&&renderer.layout.canvas,target,
@@ -394,6 +404,8 @@ function calibrationInfo(cv,v) {
     words(cv,v.side,593,123,22,225,P.focus,false,'right');
     profileDrawing(cv,calibrationPreview(v),left,137,width,113);
     const messages=[];
+    if(v.previewStatus && v.previewStatus!==v.parkingReason && v.previewStatus!==c.layout.reason)
+        messages.push(['Тест',v.previewStatus]);
     if(v.parkingReason)messages.push(['',v.parkingReason]);
     else if(c.output!==true)messages.push(['','Образец на центральном экране.']);
     if(!v.parkingReason && !c.layout.allowed && c.layout.reason)messages.push(['Настройка',c.layout.reason]);

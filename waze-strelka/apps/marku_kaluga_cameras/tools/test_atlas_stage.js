@@ -94,6 +94,8 @@ async function stalledRenderer() {
         await h.enter(HOME);
         const initial=stage.gpu;
         initial.acknowledge(); // PLACE and SHOW can send TICK before a frame is drawn.
+        assert(!slot(h,'tripMaps').visible && !stage.isInteractive(),'single status during cold negotiation');
+        await new Promise(resolve=>setTimeout(resolve,370));
         assert(slot(h,'tripMaps').visible,'TICK without the on-screen state preserves native controls');
         await waitForFallback();
         assert.strictEqual(initial.visible,false,'a renderer that never shows the page must yield to RHMI');
