@@ -9,7 +9,6 @@
 'use strict';
 
 const zlib = require('zlib');
-const qrcodegen = require('./qrcodegen.js');
 
 const QUIET = 4;
 const MAX_PX = 360;
@@ -45,6 +44,7 @@ function chunk(type, data) {
 
 /** { png: Buffer, width, modules } for text (RGBA, deflated). */
 function qrPng(text, maxPx) {
+    const qrcodegen = require('./qrcodegen.js');
     const max = maxPx || MAX_PX;
     const code = text ? qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM) : null;
     const modules = code ? code.size + 2 * QUIET : max;

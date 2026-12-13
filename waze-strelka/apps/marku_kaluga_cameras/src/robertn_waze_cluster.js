@@ -64,7 +64,6 @@ const cameraView = require('./view_model.js');
 const tripView = require('./trip_view.js');
 const cameraDiagnostics = require('./diagnostics_view.js');
 const atlasHome = require('./atlas-home.js');
-const atlasGeoMap = require('./atlas-geo-map.js');
 const CenterScale = require('./atlas-center-scale.js');
 const atlasDetail = require('./atlas-detail.js');
 const atlasStage = require('./atlas-stage.js');
@@ -221,6 +220,7 @@ class WazeClusterApp extends OnlineApp {
         this._atlasGeneration = 0;
         this._atlasStackForeground = null;
         this._pendingTile = null;
+        this._earlyEntry = false;
         this._screenStarting = false;
         this._deferPages = false;
         this._waitForScreen = null;
@@ -228,7 +228,7 @@ class WazeClusterApp extends OnlineApp {
         this._registeredTile = null;
         this._entryMapFailed = false;
         this._atlasScale = new CenterScale();
-        this._atlasGeoMap = atlasGeoMap.createMap();
+        this._atlasGeoMap = null;
         this._atlasPanels = {};
         this._atlasSurface = null;
         this._atlasResumeSurface = null;
@@ -292,12 +292,11 @@ class WazeClusterApp extends OnlineApp {
         });
         this.on('shutdown', (reason) => this._handleShutdown(reason));
         this.on('error', (err) => logger.warn(`OnlineApp error: ${err && err.message}`));
-        this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
+        this.on('entryPointExecute', (uuid) => this._requestTile(uuid));
         this.on('changeVisibility', (data) => {
             if (!data) return;
             if (isTrue(data.visible) && data.reason === 'ENTRY_POINT' && !this._visible) {
-                const description = this._tileDescription();
-                this._onEntryPointExecute(this._registeredTile || (description && description.uuid));
+                this._requestTile();
             } else if (isTrue(data.visible) && this._headless && this._pendingTile) {
                 this._onEntryPointExecute(this._pendingTile);
             } else if (isTrue(data.visible) && this._atlasResumeSurface) {
@@ -307,6 +306,15 @@ class WazeClusterApp extends OnlineApp {
                 this._setVisible(false);
             }
         });
+    }
+
+    _requestTile(uuid) {
+        // FastStart may send ENTRY_POINT before application.json is available.
+        const tile=this._tileDescription();
+        const id=uuid || this._registeredTile || (tile && tile.uuid);
+        if (!id) { this._earlyEntry=true; return; }
+        this._earlyEntry=false;
+        return this._onEntryPointExecute(id);
     }
 
     _handleAudioRequest() {
@@ -323,11 +331,16 @@ class WazeClusterApp extends OnlineApp {
 
     _appInitialized() {
         logger.info(`robertn_waze_cluster ${this.getAppId()} v${this._packageJson.version} starting`);
-        this._profiles.start();
+        // Background capabilities are independent of tile registration.
+        Promise.resolve().then(() => this._profiles.start())
+            .catch(() => logger.warn('Strelka profile unavailable'));
         // Never await GPS for RHMI startup. Its separate local IPC client and
         // background hold survive leaving this screen for CarPlay.
-        Promise.resolve().then(() => { this._gpsBridge.start(); this._speedBridge.start(); this._navigationBridge.start(); this._holdBridge.start(); }).catch(() => logger.warn('BMW context bridge start failed'));
+        [this._gpsBridge,this._speedBridge,this._navigationBridge,this._holdBridge].forEach(bridge=>{
+            Promise.resolve().then(()=>bridge.start()).catch(()=>logger.warn('BMW context bridge start failed'));
+        });
         Promise.resolve().then(() => this._gongPlayer.probe()).catch(() => logger.warn('BMW gong probe failed'));
+        if (this._earlyEntry) this._requestTile();
         if (!this.rhmiApplication) {
             logger.info('starting without RHMI; wait for an explicit tile request');
             this._headless = true;
@@ -378,11 +391,18 @@ class WazeClusterApp extends OnlineApp {
         this._screenStarting = true;
         this._deferPages = true;
         return Promise.resolve()
+            .then(() => this._waitForHome())
             .then(() => this._setupRhmi())
             .then(() => this._setupLanguage())
             .then(() => this._registerEntryPoints())
             .catch(error => {
-                if (!this._rhmiStates.trip || !this._screenBound) throw error;
+                if (!this._rhmiStates.trip || !this._screenBound) {
+                    if (this._shutdownPromise || this._bindingStarted) throw error;
+                    // No listeners yet. A later tile tap can retry this RHMI.
+                    this._headless=true;
+                    logger.warn('Strelka screen pending: '+error.message);
+                    return;
+                }
                 this._entryMapFailed = true;
                 const tile = this._tileDescription();
                 this._registeredTile = tile && tile.uuid;
@@ -398,9 +418,15 @@ class WazeClusterApp extends OnlineApp {
                     .catch(error => logger.warn('Strelka ready: ' + error.message));
             })
             .then(() => {
-                this._headless = this._screenStarting = false;
+                this._screenStarting = false;
+                if (!this._screenBound) {
+                    this._pendingTile = null;
+                    return;
+                }
+                this._headless=false;
                 if (this._shutdownPromise) return;
-                const tile = this._pendingTile;
+                const tile = this._pendingTile || (this._earlyEntry && this._registeredTile);
+                this._earlyEntry = false;
                 this._pendingTile = null;
                 if (tile) {
                     this._onEntryPointExecute(tile);
@@ -431,6 +457,21 @@ class WazeClusterApp extends OnlineApp {
     }
 
     /* ---- RHMI ---- */
+    _waitForHome() {
+        // A newly attached RHMI object can precede its named states. Do not
+        // bind any listeners twice or let an incomplete graph block ready.
+        let attempts=15;
+        const probe=()=>{
+            if(this._shutdownPromise)throw new Error('shutdown');
+            try {
+                if(this.rhmiApplication.getByName(PAGE_STATES.trip))return;
+            } catch (_) { /* SDK is still constructing the graph */ }
+            if(--attempts<=0)throw new Error('RHMI home unavailable');
+            return new Promise(resolve=>setTimeout(resolve,75)).then(probe);
+        };
+        return probe();
+    }
+
     _setupRhmi() {
         const rhmi = this.rhmiApplication;
         Object.keys(PAGE_STATES).forEach(page=>{this._rhmiStates[page]=rhmi.getByName(PAGE_STATES[page]);});
@@ -448,6 +489,7 @@ class WazeClusterApp extends OnlineApp {
         if (missing.length) {
             return Promise.reject(new Error(`uiDescription lacks ${missing.join(', ')}`));
         }
+        this._bindingStarted=true;
         this._bind(ENABLE_NAME, () => this._control.enableMap());
         this._bind(DISABLE_NAME, () => this._control.disableMap());
         this._bind(AA_ENABLE_NAME, () => this._control.enableAa());
@@ -1042,6 +1084,7 @@ class WazeClusterApp extends OnlineApp {
             if (this._waitForScreen) clearInterval(this._waitForScreen);
             this._waitForScreen = null;
             this._pendingTile = null;
+            this._earlyEntry = false;
             this._atlasGeneration++;
             this._atlasRequested = null;
             if (exited) {
@@ -2031,7 +2074,7 @@ class WazeClusterApp extends OnlineApp {
         if(!name.startsWith('atlasValue:'))this._flushAtlasInput();
         const item=atlasStage.actionTarget(page,stage.view,name);
         if(!item)return;
-        if(page==='geo' && this._atlasGeoMap.command(name)){
+        if(page==='geo' && this._atlasGeoMap && this._atlasGeoMap.command(name)){
             this._renderAtlas();
             return;
         }
@@ -2227,6 +2270,15 @@ class WazeClusterApp extends OnlineApp {
         }else if(page==='geo'){
             const origin=state&&state.atlasMap&&state.atlasMap.origin;
             const onStage=this._atlasStage.isInteractive();
+            if(!this._atlasGeoMap){
+                try { this._atlasGeoMap=require('./atlas-geo-map.js').createMap(); }
+                catch(error) {
+                    logger.warn('Strelka offline map: '+error.message);
+                    this._write('atlasStatus'+stem,'Карта недоступна. Нажмите «Назад».');
+                    this._setVisibleComp('atlasStatus'+stem,true);
+                    return;
+                }
+            }
             view=this._atlasGeoMap.model(onStage?origin:null);
         }else view=atlasDetail.model(page, {
             state, version:this._packageJson.version, written:this._written, serviceReady:!!state, atlasPanel:this._atlasPanels[page],
