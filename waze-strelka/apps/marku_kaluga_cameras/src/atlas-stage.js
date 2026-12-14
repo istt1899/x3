@@ -19,6 +19,7 @@ let setImage;
 const width=1600,height=520;
 const summaryHeight=240;
 const RENDER_DEADLINE_MS=1500;
+const HOME_RETRIES_MS=[2500,6000];
 const FOREGROUND_SETTLE_MS=250;
 function drawPng(draw,frameHeight) {
     const {Canvas}=kitFile('canvas.js');
@@ -172,6 +173,7 @@ class Stage {
         this.onFocus=onFocus||(()=>{});this.onPropose=onPropose||(()=>{});
         this.socketProbe=null;
         this.renderDeadline=null;
+        this.homeRetry=null;this.homeRetries=0;
         this.rendererStalled=false;
         this.recoveringForeground=false;
         this.foregroundTimer=null;
@@ -186,6 +188,7 @@ class Stage {
         if(changed||page==='cameraDetail'&&!view.cameraOutput)this.nativeEditing=false;
         const resumed=this.suspended;
         if(changed){
+            this.cancelHomeRetry();
             if(page && this.page) this.suspendInput();
             else if(!page) this.release();
             this.page=page;this.blocked=false;
@@ -196,6 +199,7 @@ class Stage {
         this.findRenderer();
         if(this.gpu && (changed||resumed||signature!==this.key||!sameSize(this.placement,this.gpu.screen)))this.present();
         this.key=signature;
+        this.watchStartup();
     }
     suspendInput() {
         // The last complete frame stays up across RHMI states. Discard
@@ -212,12 +216,39 @@ class Stage {
     }
     beginVisit() {
         this.nativeEditing=false;
-        this.rendererStalled=false;
+        this.retryOnReturn();
     }
     retryOnReturn() {
-        // A stalled connection is retired by the watchdog. A deliberate Back
-        // or Home lets the current visit try again without a telemetry retry loop.
-        if(this.rendererStalled && this.page)this.rendererStalled=false;
+        this.cancelHomeRetry();
+        this.homeRetries=0;
+        this.rendererStalled=false;
+    }
+    cancelHomeRetry() {
+        clearTimeout(this.homeRetry);
+        this.homeRetry=null;
+    }
+    needsHandshake() {
+        return this.page==='trip' && !this.suspended && !this.nativeEditing && !this.blocked &&
+            !this.recoveringForeground && !this.placement && !this.owns() && (!!this.gpu || this.rendererStalled);
+    }
+    watchStartup() {
+        // READY is a snapshot. A busy controller at launch can leave a
+        // perfectly live socket without input capabilities for the whole visit.
+        if(!this.needsHandshake()){this.cancelHomeRetry();return;}
+        if(this.homeRetry || this.homeRetries>=HOME_RETRIES_MS.length)return;
+        const gpu=this.gpu;
+        this.homeRetry=setTimeout(()=>{
+            this.homeRetry=null;
+            if(gpu!==this.gpu || !this.needsHandshake())return;
+            // renderd already rotates stale socket paths on its transport retry.
+            this.homeRetries++;
+            if(gpu && gpu.retry){this.watchStartup();return;}
+            this.disconnectRenderer();
+            this.rendererStalled=false;
+            this.findRenderer();
+            this.watchStartup();
+        },HOME_RETRIES_MS[this.homeRetries]);
+        if(this.homeRetry.unref)this.homeRetry.unref();
     }
     findRenderer() {
         if(this.nativeEditing || this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
@@ -228,6 +259,7 @@ class Stage {
                 this.Recorder=record.Recorder;
                 setImage=record.setImage;
                 this.connect();
+                this.watchStartup();
                 return;
             }
         } catch(error) {
@@ -249,6 +281,7 @@ class Stage {
             if(gpu!==this.gpu)return;
             this.lastCcu=null;
             this.present();
+            this.watchStartup();
             if(this.page)this.invalidate();
         });
         gpu.on('tick',()=>{
@@ -331,6 +364,7 @@ class Stage {
             this.forgetForeground();
             this.release();
             this.disconnectRenderer();
+            this.watchStartup();
             this.invalidate();
         },RENDER_DEADLINE_MS);
         if(this.renderDeadline.unref)this.renderDeadline.unref();
@@ -567,6 +601,7 @@ class Stage {
         if(previous)this.onFocus(null);
     }
     release() {
+        this.cancelHomeRetry();
         clearTimeout(this.socketProbe);
         this.socketProbe=null;
         this.clearRenderDeadline();

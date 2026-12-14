@@ -40,8 +40,12 @@ function menuTargets(view) {
 
 function model(state, version, centralScale, phoneStatus, regionStatus, parking) {
     const ride = scene.model(state, version, centralScale);
+    const s=state||{}, motion=s.gpsMotion||{}, test=(s.actions||{}).displayTest||{};
+    const onRoad=ride.speed>1 || motion.state==='moving' || test.code==='MOVING' ||
+        !!parking;
     return Object.assign(ride, {
-        check: require('./atlas-diagnostics.js').readiness(state,parking),
+        onRoad,
+        check: onRoad ? ride.text.tripCameraStatus : require('./atlas-diagnostics.js').readiness(state,parking),
         phoneStatus: phoneStatus || 'Ожидание данных о подключении',
         regionStatus: regionStatus || ride.region || 'Ожидание данных базы'
     });
@@ -82,9 +86,9 @@ function drawHome(c, v, focus) {
     if (v.active) scene.hero(c, v, x + 23, 91, 603, 296);
     else {
         c.roundRect(x+24,88,578,395,16,p.panel);
-        label(c,'Проверка уведомлений',x+44,138,33,p.text,true,535);
+        label(c,v.onRoad?'Предупреждения':'Проверка уведомлений',x+44,138,33,p.text,true,535);
         label(c,v.check,x+44,187,25,p.ink,true,532);
-        label(c,'Положение и размер можно менять в режиме P',x+44,222,21,p.dim,false,532);
+        label(c,v.onRoad?'Тесты доступны на стоянке':'Положение и размер можно менять в режиме P',x+44,222,21,p.dim,false,532);
         drawButton(c,instruments,focus,true);
         drawButton(c,projection,focus);
     }

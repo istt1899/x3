@@ -60,10 +60,29 @@ function roadDirection(alert) {
     const sign = alert.sign === 1 ? ' +' : alert.sign === -1 ? ' −' : '';
     return 'Подход подтверждён' + way + sign;
 }
-function outputLabel(enabled, output) {
+function positionIssue(s) {
+    const m = s.gpsMotion || {}, reason = (s.speedWarning || {}).reason;
+    if (m.conflict || reason === 'MOTION_CONFLICT') return 'Скорость BMW и GPS расходится';
+    if (m.roadMismatch || reason === 'MOTION_EPOCH_MISMATCH') return 'Ждём согласования GPS и BMW';
+    const gps = (s.guidance || {}).gpsReason;
+    if (gps === 'ACCURACY_MISSING') return 'GPS не передал точность';
+    if (gps === 'ACCURACY_EXCEEDS_15M' || gps === 'ACCURACY_EXCEEDS_30M') return 'Низкая точность GPS';
+    if (gps === 'UTC_FUTURE' || gps === 'UTC_MISSING') return 'Проверьте время GPS';
+    if (gps === 'UTC_EXPIRED' || reason === 'GPS_STALE') return 'Координаты GPS устарели';
+    if (gps === 'POSITION_INVALID' || gps === 'FIX_MISSING' ||
+        ['GPS_INVALID','GPS_MISSING','GPS_LOST'].includes(reason)) return 'Ожидание свежих данных GPS';
+    return '';
+}
+function outputLabel(enabled, output, state, target, active) {
     if (enabled === false) return 'выкл.';
     if (enabled !== true) return '—';
-    if (output && (output.disabled || output.state === 'отказ')) return 'отказ';
+    if (state.cardComposition && !require('./atlas-card-composition.js').rows(target,state).some(row=>row.enabled))
+        return 'поля скрыты';
+    if (state.enabled === false) return 'пауза';
+    if (!active) return 'ожидание';
+    if ((state.rendererDetails || {}).connection === 'disconnected') return 'нет связи';
+    if (output && (output.disabled || output.state === 'отказ' || output.state === 'error' ||
+        output.target === 'unavailable' || output.reason === 'CANVAS_TOO_SMALL')) return 'отказ';
     return output && output.rendering === 'verified' ? 'показ' : 'вкл.';
 }
 function model(state, version) {
@@ -81,13 +100,14 @@ function model(state, version) {
     const regional = s.regionalDatabase || {};
     const activeRegion = Array.isArray(regional.regions) && regional.regions.find(item=>item && item.region===regional.selectedRegion);
     const region = activeRegion ? regionName(activeRegion) : '';
+    const issue = positionIssue(s);
     const phase = !state ? 'waiting' : s.enabled === false ? 'disabled' : alert ?
         held ? 'gps' : stopped && !motion.conflict ? 'stop' : alert.roadConfirmed === true ? 'approach' : 'nearby' :
-        passed ? 'passed' : !s.gpsFix ? 'gps' : 'idle';
+        passed ? 'passed' : issue || !s.gpsFix ? 'gps' : 'idle';
     const statuses = { waiting:'Ожидание сервиса камер', disabled:'Предупреждения выключены', gps:'Ожидание свежих данных GPS',
         stop:'Остановка перед камерой', approach:'Камера на вашем пути', nearby:'Камера рядом • путь не подтверждён',
         passed:'Камера пройдена', idle:'Активных предупреждений нет' };
-    const status = held ? 'GPS временно недоступен • камера удерживается' : statuses[phase];
+    const status = held ? 'GPS временно недоступен • камера удерживается' : phase === 'gps' && issue ? issue : statuses[phase];
     const dash = '—', display = value => value === null ? dash : String(value);
     const limitLabel = limitText(limit), distanceText = 'Дистанция ' + display(distance) + (distance === null ? '' : ' м');
     const reading = alert ? distanceText + ' • ' + limitLabel + ' • ' : '';
@@ -98,13 +118,16 @@ function model(state, version) {
         limit.scope === 'speedcam' ? 'SpeedCamOnLine • курс ' + limit.source.courseDeg + '°' : limit.scope === 'map' ? 'OpenStreetMap • участок №' + limit.source.wayId +
         ' • ' + limit.source.sourceTimestamp.slice(0,10) : limit.scope === 'posted' ? 'знак на подходе' :
         limit.scope === 'road' ? source || 'подтверждённый подход' : '—';
+    const hud = outputLabel(outputs.hud, layers.hud, s, 'hud', alert);
+    const cluster = outputLabel(outputs.cluster, layers.map, s, 'map', alert);
     return {
+        outputStatus:{hud,cluster},
         active:!!alert, cameraId:alert ? short(alert.id) : '', phase, speed, distance, limit:limit.value, limitScope:limit.scope,
         text:{
             tripStatus:status + (street ? ' • ' + street : ''),
             tripReading:reading + 'Скорость ' + display(speed) + (speed === null ? '' : ' км/ч'),
             tripCamera:alert ? 'Активная камера' : 'Камеры',
-            tripOutputs:'HUD ' + outputLabel(outputs.hud, layers.hud) + ' • Приборы ' + outputLabel(outputs.cluster, layers.map) +
+            tripOutputs:'HUD ' + hud + ' • Приборы ' + cluster +
                 (region ? ' • '+region : ''),
             tripCameraStatus:status,
             tripCameraDistance:distanceText + (held ? ' • GPS устарел' : ''),
@@ -294,4 +317,4 @@ function graphic(view) {
     return rgbaPng(WIDTH, HEIGHT, raw, 2);
 }
 
-module.exports = { NAMES, COMMANDS, model, approachLimit, limitText, roadDirection, cameraDistance, regionsModel, regionName, REGION_ROWS, speedcamStatus, graphic };
+module.exports = { NAMES, COMMANDS, model, positionIssue, approachLimit, limitText, roadDirection, cameraDistance, regionsModel, regionName, REGION_ROWS, speedcamStatus, graphic };

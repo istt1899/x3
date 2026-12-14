@@ -38,10 +38,11 @@ function cards(page, state, version, parking) {
         Number.isFinite(fix.lon) && Math.abs(fix.lon) <= 180;
     const gps = !state ? missing : camera.gpsClockWaiting(clock) ? 'Ожидание часов' :
         clock.issue && clock.issue !== 'NONE' ? 'Проверить время GPS' :
-        valid ? 'Координаты приняты' : 'Ожидание координат';
+        valid ? trip.positionIssue(s) || 'Координаты приняты' : 'Ожидание координат';
     const service = state ? 'Связь установлена' : 'Нет связи';
     const ride = trip.model(state, version), out = s.outputs || {}, db = s.database || {};
     const count = measure(db.count, ''), countSummary = count === missing ? missing : 'Записей: ' + count;
+    const output = value => value.charAt(0).toUpperCase()+value.slice(1);
     const inputs = s.gpsInput || {}, layers = s.rendererDetails || {};
     const regionLabel = typeof db.region === 'string' && db.region ?
         trip.regionName({region:db.region}) : missing;
@@ -78,7 +79,7 @@ function cards(page, state, version, parking) {
     default:
         return [['GPS', gps], ['Сервис камер', service], ['Камера', ride.text.tripCameraStatus +
             (ride.distance === null ? '' : ' · ' + measure(ride.distance, 'м'))],
-            ['Вывод предупреждений', 'HUD ' + flag(out.hud) + ' · приборы ' + flag(out.cluster)],
+            ['Вывод предупреждений', 'HUD ' + output(ride.outputStatus.hud) + ' · приборы ' + output(ride.outputStatus.cluster)],
             ['База', [regionLabel, countSummary].filter(value => value !== missing).join(' · ') || missing]];
     }
 }

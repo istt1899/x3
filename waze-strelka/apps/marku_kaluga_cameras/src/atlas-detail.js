@@ -57,10 +57,11 @@ function calibrationModel(context,target) {
         'Сохранение ожидает подтверждения сервиса');
     const options=composition.rows(target,state);
     const compositionGuard=layout;
+    const empty=options.every(option=>!option.enabled)?'Все поля скрыты. Включите поле в «Составе».':'';
     const compositionAvailable=!!(live.capabilities && live.capabilities.cardComposition===true && live.cardComposition && live.cardComposition[target]);
-    return {target,profile,output,canOutput:!!camera.outputCommand(state,target==='hud'?'hud':'cluster'),layout,save,test,testActive,storageText,
+    return {target,profile,output,empty,canOutput:!!camera.outputCommand(state,target==='hud'?'hud':'cluster'),layout,save,test,testActive,storageText,
         positionHint:written.cameraPositionHint,
-        compositionReason:parked?parked.reason:!compositionAvailable?'Обновите сервис для настройки состава уведомления':!compositionGuard.allowed?compositionGuard.reason:'',
+        compositionReason:parked?parked.reason:!compositionAvailable?'Обновите сервис для настройки состава уведомления':!compositionGuard.allowed?compositionGuard.reason:empty,
         composition:options.map(option=>({command:'atlasComposition:'+option.key,kind:'toggle',key:option.key,
             label:option.label,description:option.description,selected:compositionAvailable?option.enabled:null,
             enabled:compositionAvailable&&compositionGuard.allowed}))};
@@ -165,10 +166,10 @@ function model(page, input) {
         v.previewButton=live.displayTest&&live.displayTest.active?'Завершить тест':local.id?'Скрыть тест':local.message?'Повторить тест':'Показать тест';
         v.previewStatus=context.parkingReason||(!state?'Нет связи с сервисом камер':
             live.alert?'Дорожное предупреждение имеет приоритет':
-            !c.test.allowed?c.test.reason:local.message|| (outputState?({
+            !c.test.allowed?c.test.reason:c.empty|| (outputState?({
             disabled:'Выход выключен',connecting:'Подключаю экран…',waiting:'Ожидаю вывод…',
             unavailable:'Отказ вывода · '+(outputState.reason||'экран недоступен'),unconfirmed:'Кадр не подтверждён. Проверьте экран.'})[outputState.frame]:
-            local.id?'Ожидаю ответ экрана…':diagnosticCards.readiness(state)));
+            local.message||(local.id?'Ожидаю ответ экрана…':diagnosticCards.readiness(state))));
         const renderer=(live.rendererDetails||{})[target]||{};
         v.preview={x:profile.x,y:profile.y,size:profile.scalePct,brightness:profile.brightnessPct,opacity:profile.opacityPct,
             canvas:renderer.layout&&renderer.layout.canvas,target,

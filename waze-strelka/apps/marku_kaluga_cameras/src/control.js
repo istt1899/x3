@@ -31,6 +31,24 @@ class CameraControl extends EventEmitter {
         if (sock) sock.destroy();
         this.emit('change');
     }
+    watchStatus(sock, probe) {
+        clearTimeout(this.statusTimer);
+        this.statusTimer = setTimeout(() => {
+            this.statusTimer = null;
+            if (this.sock !== sock || !this.opened || sock.destroyed) return;
+            // An unchanged service may stay silent. Probe it once before
+            // retiring a half-open connection after head-unit sleep.
+            if (probe && this.send({ cmd: 'status' })) {
+                this.watchStatus(sock, false);
+                return;
+            }
+            this.lastError = 'ETIMEDOUT';
+            this.link = 'failed';
+            this.state = null;
+            sock.destroy();
+            this.emit('change');
+        }, this.statusTimeoutMs);
+    }
     connect() {
         if (!this.opened || this.sock) return;
         const sock = net.connect(this.path);
@@ -45,12 +63,8 @@ class CameraControl extends EventEmitter {
         });
         sock.on('connect', () => {
             if (this.sock !== sock) return;
+            this.watchStatus(sock, false);
             this.lastError = null; this.link = 'up'; this.emit('change'); this.send({ cmd: 'status' });
-            this.statusTimer = setTimeout(() => {
-                this.statusTimer = null;
-                if (this.sock !== sock || this.state) return;
-                this.lastError = 'ETIMEDOUT'; this.emit('change'); sock.destroy();
-            }, this.statusTimeoutMs);
         });
         sock.on('data', (chunk) => {
             if (this.sock !== sock) return;
@@ -62,8 +76,9 @@ class CameraControl extends EventEmitter {
                 if (!line) continue;
                 let msg;
                 try { msg = JSON.parse(line); } catch (err) { continue; }
-                if (msg.ev === 'status' && msg.state && typeof msg.state === 'object') {
-                    clearTimeout(this.statusTimer); this.statusTimer = null;
+                if (!msg || this.sock !== sock || sock.destroyed) continue;
+                if (msg.ev === 'status' && msg.state && typeof msg.state === 'object' && !Array.isArray(msg.state)) {
+                    this.watchStatus(sock, true);
                     this.state = msg.state;
                     const revision = this.state.atlasSamplesRevision;
                     if (this.samples && this.samples.revision === revision) this.state.atlasSamples = this.samples.value;
