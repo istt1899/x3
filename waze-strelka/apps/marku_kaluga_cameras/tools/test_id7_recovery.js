@@ -73,6 +73,70 @@ function reconnectScreen(){
     assert(!hidden.homeRetry);
     hidden.close();
 }
+async function cameraRecovery(next) {
+    const h=create({parked:true}),app=h.app,stage=app._atlasStage;
+    const ok={allowed:true}, state={enabled:true,outputs:{hud:true,cluster:true},cardLayout:defaultLayouts(),
+        capabilities:{layoutPreview:true,outputs:true},actions:{displayTest:ok,cardLayout:ok}};
+    const mapRequests=[];
+    app._control.open=edit=>mapRequests.push(edit);
+    stage.driver=Display;
+    Display.modes=['ready','ready','ready'];
+    const front=display=>display.emit('state',{front:true,onScreen:true});
+    try {
+        await app._setupRhmi();
+        h.setState(state);
+        await h.enter(h.ui.containers[113].name);
+        const first=stage.gpu;
+        front(first);
+        assert(stage.isInteractive());
+        first.waiting=true;
+        await app._atlasAction('tripCamera');
+        assert.strictEqual(stage.page,'cameraDetail');
+        expire(stage.renderDeadline);
+        assert(first.closed && !first.grabbing && !stage.isInteractive());
+        assert(h.byName.atlasSection14.visible);
+        assert(stage.homeRetry,'camera card should reconnect after a stalled frame');
+        const late=stage.homeRetry._onTimeout;
+        if(next==='editor'){
+            await app._atlasAction('atlasCameraOpen');
+            assert(stage.view.cameraOutput);
+            assert(!stage.homeRetry);
+            late();
+            assert(!stage.gpu && h.byName.atlasSection14.visible);
+            return;
+        }
+        if(next==='back'){
+            await h.back();
+            assert.strictEqual(stage.page,'trip');
+            const current=stage.gpu;
+            late();
+            assert.strictEqual(stage.gpu,current);
+            return;
+        }
+        const retry=stage.homeRetry;
+        h.setState(state);
+        assert.strictEqual(retry,stage.homeRetry);
+        expire(retry);
+        front(first);
+        assert(!stage.isInteractive() && h.byName.atlasSection14.visible);
+        const second=stage.gpu;
+        assert(second && second!==first);
+        if(next==='timeout'){
+            expire(stage.renderDeadline);
+            expire(stage.homeRetry);
+            expire(stage.renderDeadline);
+            for(let i=0;i<10;i++)h.setState(state);
+            assert(!stage.homeRetry && !stage.gpu && h.byName.atlasSection14.visible);
+        }else{
+            front(second);
+            assert(stage.isInteractive() && !h.byName.atlasSection14.visible);
+            assert.strictEqual(stage.page,'cameraDetail');
+            assert(!stage.homeRetry);
+        }
+        assert(!mapRequests.some(Boolean));
+        assert.deepStrictEqual(h.commands,[]);
+    }finally{app._stopAtlasPreview(true);stage.close();h.close();}
+}
 async function recoverService(){
     const path=process.platform==='win32'?'\\\\.\\pipe\\mayak-watch-'+process.pid:'/tmp/mayak-watch-'+process.pid+'.sock';
     const control=new CameraControl({path,retryMs:15,statusTimeoutMs:120});
@@ -159,5 +223,7 @@ async function nativeTrip(){
     }finally{app._stopAtlasPreview(true);stage.close();h.close();}
 }
 (async()=>{reconnectScreen();await recoverService();await nativeTrip();
+    for(const mode of ['restore','timeout','editor','back'])await cameraRecovery(mode);
+    console.log('PASS camera recovery, stale display, bounded retries, native editor and Back');
     console.log('PASS ID7 launch, bounded READY retries, real socket recovery without replay, native trip, parked HUD isolation and P loss');
 })().catch(err=>{console.error(err);process.exitCode=1;});

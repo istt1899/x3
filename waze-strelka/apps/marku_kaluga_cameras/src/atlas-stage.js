@@ -189,6 +189,7 @@ class Stage {
         const resumed=this.suspended;
         if(changed){
             this.cancelHomeRetry();
+            this.homeRetries=0;
             if(page && this.page) this.suspendInput();
             else if(!page) this.release();
             this.page=page;this.blocked=false;
@@ -228,7 +229,10 @@ class Stage {
         this.homeRetry=null;
     }
     needsHandshake() {
-        return this.page==='trip' && !this.suspended && !this.nativeEditing && !this.blocked &&
+        // The read-only camera summary can recover in place. Its position editor
+        // shares this page ID and must keep the native BMW slider until Back.
+        const summary=this.page==='cameraDetail' && this.view && !this.view.cameraOutput;
+        return (this.page==='trip' || summary) && !this.suspended && !this.nativeEditing && !this.blocked &&
             !this.recoveringForeground && !this.placement && !this.owns() && (!!this.gpu || this.rendererStalled);
     }
     watchStartup() {
@@ -237,7 +241,8 @@ class Stage {
         if(!this.needsHandshake()){this.cancelHomeRetry();return;}
         if(this.homeRetry || this.homeRetries>=HOME_RETRIES_MS.length)return;
         const gpu=this.gpu;
-        this.homeRetry=setTimeout(()=>{
+        const retry=this.homeRetry=setTimeout(()=>{
+            if(this.homeRetry!==retry)return;
             this.homeRetry=null;
             if(gpu!==this.gpu || !this.needsHandshake())return;
             // renderd already rotates stale socket paths on its transport retry.
