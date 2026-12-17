@@ -958,6 +958,35 @@ async function main() {
             fs.unlinkSync(statusFile);
         }
     });
+    await check('HUD priority recovers after a busy background probe without a driver reply', async () => {
+        const renderer = new FakeRender(RSOCK);
+        renderer.hudKeep = 1;
+        const accept = renderer._onConnect.bind(renderer);
+        let attempts = 0;
+        renderer._onConnect = socket => {
+            if (++attempts === 1) return socket.end(JSON.stringify({ev:'status', state:'error', reason:'busy'}) + '\n');
+            accept(socket);
+        };
+        await renderer.listen();
+        const sync = new ProfileSync({renderPath: RSOCK, renderStatusPath: RSOCK + '.missing', replyMs: 150});
+        sync._stopped = false;
+        try {
+            await sync._checkRenderer();
+            assert.strictEqual(attempts, 1);
+            await sync._checkRenderer(); // next normal poll, not 30 seconds later
+            assert.strictEqual(renderer.hudKeep, 0);
+            await sync._checkRenderer();
+            assert.strictEqual(attempts, 2, 'successful probes leave the control socket free');
+            renderer.hudKeep = 1;
+            sync._nextRenderProbe = Date.now() + 3600000; // clock corrected after wake
+            await sync._checkRenderer();
+            assert.strictEqual(renderer.hudKeep, 0);
+            assert.deepStrictEqual(renderer.received, [1,2].map(() => ({cmd:'hud', hud_keep_shown:'0'})));
+        } finally {
+            sync.stop();
+            await renderer.close();
+        }
+    });
     await check('busy renderer is retried after Maps on Cluster releases the control socket', async () => {
         const saved = new FakePatch(PSOCK);
         const renderer = new FakeRender(RSOCK);

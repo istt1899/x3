@@ -444,19 +444,22 @@ class ProfileSync extends EventEmitter {
 
         const now = Date.now();
         const snapshotAge = now - snapshotAt;
+        // A clock correction after wake must not extend a probe deadline.
+        const probeDue = now >= this._nextRenderProbe || this._nextRenderProbe - now > this._renderProbeMs;
         // A previous process can leave an intact snapshot with the right settings.
         if (snapshotAge >= 0 && snapshotAge < this._renderProbeMs &&
             isRendererStatus(status) && isOutputSetting(status.cluster) && isOutputSetting(status.hud)) {
             this._previewStatus(status, snapshotAt);
-            if (now >= this._nextRenderProbe && this._observeOutputs(status)) {
+            if (probeDue && this._observeOutputs(status)) {
                 this._nextRenderProbe = now + this._renderProbeMs;
             }
             if (status.hud_keep_shown === 1) await this._restoreOutputs();
             return;
         }
-        if (now >= this._nextRenderProbe) {
-            this._nextRenderProbe = now + this._renderProbeMs;
-            await this._restoreOutputs();
+        if (probeDue) {
+            // A busy socket is not confirmation. Retry on the next normal poll.
+            const confirmed = await this._restoreOutputs();
+            this._nextRenderProbe = confirmed ? now + this._renderProbeMs : 0;
         }
     }
 
