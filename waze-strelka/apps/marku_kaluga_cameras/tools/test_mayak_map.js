@@ -51,7 +51,7 @@ async function main() {
         assert.strictEqual(byName.atlasSection13.visible, true);
         const configured = h.ui.containers['113'].components;
         assert.strictEqual(configured['7263'].properties.Visible.value, 0);
-        assert.strictEqual(configured['22260'].properties.Visible.value, 1);
+        assert.strictEqual(configured['22260'].properties.Visible.value, 0, 'the selector is hidden before the first live frame');
         assert.strictEqual(configured['7264'].properties.Visible.value, 1);
         app._atlasResources = resources;
         rhmi.getResourceBundle = () => bundle;

@@ -96,8 +96,10 @@ async function stalledRenderer() {
         initial.acknowledge(); // PLACE and SHOW can send TICK before a frame is drawn.
         assert(!slot(h,'tripMaps').visible && !stage.isInteractive(),'single status during cold negotiation');
         await new Promise(resolve=>setTimeout(resolve,370));
+        assert(!slot(h,'tripMaps').visible,'no fallback flash after the old 320 ms cutoff');
+        await new Promise(resolve=>setTimeout(resolve,950));
         assert(slot(h,'tripMaps').visible,'TICK without the on-screen state preserves native controls');
-        await waitForFallback();
+        await new Promise(resolve=>setTimeout(resolve,300));
         assert.strictEqual(initial.visible,false,'a renderer that never shows the page must yield to RHMI');
         assert.deepStrictEqual(initial.rects,[]);
         assert.strictEqual(initial.ready,false);
@@ -157,7 +159,9 @@ async function startupEntry() {
         await app._setupRhmi();
         const pending=app._onEntryPointExecute('mayak');
         assert.strictEqual(stage.page,'trip','the tile prepares home before OPEN is acknowledged');
-        assert(selector.visible && status.visible && !frame.visible,'home starts as a usable native page');
+        assert(!selector.visible && status.visible && !frame.visible,'do not flash the selector while the socket starts');
+        await new Promise(resolve=>setTimeout(resolve,480));
+        assert(selector.visible && status.visible && !frame.visible,'native home remains usable without the renderer');
         assert(!stage.gpu);
         slot(h,'tripMaps').emit('focus',{focus:true});
         assert.strictEqual(stage.focus.trip,'tripMaps');
@@ -201,6 +205,8 @@ async function failedStartupEntry() {
         try {
             await app._setupRhmi();
             const pending=app._onEntryPointExecute('mayak');
+            assert(h.byName.atlasStatus13.visible);
+            await new Promise(resolve=>setTimeout(resolve,480));
             assert(h.byName.atlasSection13.visible && slot(h,'tripCamera').enabled);
             await pending;
             assert.deepStrictEqual(h.rhmi.opened,[HOME],'the mapped home is opened by name after a failed OPEN');
@@ -256,7 +262,7 @@ async function cancelledStartupEntry() {
 
         h.rhmi.openEntryState=()=>Promise.resolve();
         await app._onEntryPointExecute('mayak');
-        assert(app._visible && stage.page==='trip' && h.byName.atlasSection13.visible,
+        assert(app._visible && stage.page==='trip' && h.byName.atlasStatus13.visible,
             'explicit re-entry works without a native visibility event');
         app.emit('changeVisibility',{visible:false});
         h.byName[HOME].emit('visible',{visible:true});

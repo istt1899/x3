@@ -365,7 +365,27 @@ stageHandoff();
 reenterWithFrameWaiting();
 layerNegotiation();
 if (!process.env.MGU_RENDERD_SOCKET) preferStoreRenderer();
-foregroundFlapping().then(backgroundLaunch)
+async function smoothHome() {
+    const h=create({parked:false}), app=h.app, stage=app._atlasStage;
+    stage.driver=Display;
+    h.rhmi.openEntryState=()=>h.enter(HOME_STATE);
+    try {
+        stage.prepareHome();
+        const d=stage.gpu;
+        assert(d && d.ready && !d.commands.length,'handshake alone cannot show or claim a page');
+        await app._setupRhmi();
+        await app._onEntryPointExecute('mayak');
+        assert.strictEqual(d,stage.gpu);
+        assert.strictEqual(d.commands.filter(c=>c==='frame').length,1,'one frame on entry');
+        assert(!h.byName.atlasSection13.visible);
+        d.state(true);
+        assert(stage.isInteractive());
+        const opens=h.rhmi.opened.length;
+        app.emit('entryPointExecute','mayak');
+        assert.strictEqual(h.rhmi.opened.length,opens,'no duplicate tile reset');
+    } finally {stage.close();h.close();}
+}
+smoothHome().then(foregroundFlapping).then(backgroundLaunch)
     .then(() => stayClosed(false)).then(() => stayClosed(true))
     .then(shortOverlay).then(() => staleNavigation(false)).then(() => staleNavigation(true)).then(() => {
     console.log('PASS Mayak display handoff, foreground recovery, background launch, exit and stale OPEN callbacks');

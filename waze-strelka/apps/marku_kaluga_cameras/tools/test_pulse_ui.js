@@ -131,6 +131,9 @@ async function main() {
     await app._onEntryPointExecute('pulse');
     assert.strictEqual(h.current(), HOME);
     assert(c.tripStatus.text().includes('Ожидание'));
+    assert(!c.atlasSection13.visible && c.atlasStatus13.visible);
+    await new Promise(resolve=>setTimeout(resolve,480));
+    assert(c.atlasSection13.visible);
     const liveHandles = new Set();
     app._atlasResources=fs.mkdtempSync(require('path').join(require('os').tmpdir(),'strelka-atlas-test-'));
     let rejectFirst=true;

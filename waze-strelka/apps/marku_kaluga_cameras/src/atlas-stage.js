@@ -19,7 +19,8 @@ let setImage;
 const width=1600,height=520;
 const summaryHeight=240;
 const RENDER_DEADLINE_MS=1500;
-const HOME_RETRIES_MS=[2500,6000];
+const HOME_RETRIES_MS=[160,480,1500,3000,5000];
+const CAMERA_RETRIES_MS=[2500,6000];
 const FOREGROUND_SETTLE_MS=250;
 function drawPng(draw,frameHeight) {
     const {Canvas}=kitFile('canvas.js');
@@ -197,14 +198,17 @@ class Stage {
         this.suspended=false;
         this.view=view;
         if(!page)return;
-        this.findRenderer();
-        if(this.gpu && (changed||resumed||signature!==this.key||!sameSize(this.placement,this.gpu.screen)))this.present();
+        const existing=this.gpu, previousKey=this.key;
         this.key=signature;
+        this.findRenderer();
+        // A synchronous READY has already drawn the first frame.
+        if(existing && existing===this.gpu && (changed||resumed||signature!==previousKey||!sameSize(this.placement,existing.screen)))this.present();
         this.watchStartup();
     }
     suspendInput() {
         // The last complete frame stays up across RHMI states. Discard
         // gestures until the compositor has drawn the destination page.
+        this.cancelHomeRetry();
         this.suspended=true;this.inputPaused=true;this.inputFrame=false;
         this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;
     }
@@ -239,8 +243,13 @@ class Stage {
         // READY is a snapshot. A busy controller at launch can leave a
         // perfectly live socket without input capabilities for the whole visit.
         if(!this.needsHandshake()){this.cancelHomeRetry();return;}
-        if(this.homeRetry || this.homeRetries>=HOME_RETRIES_MS.length)return;
+        const homePage=this.page==='trip';
+        if(this.homeRetry || (!homePage && this.homeRetries>=CAMERA_RETRIES_MS.length))return;
         const gpu=this.gpu;
+        // A busy controller is a snapshot. Refresh quickly, then probe slowly
+        // while Home is visible. Give an unanswered HELLO time to complete.
+        const delays=homePage?HOME_RETRIES_MS:CAMERA_RETRIES_MS;
+        const delay=Math.max(delays[Math.min(this.homeRetries,delays.length-1)],gpu&&!gpu.ready?1100:this.rendererStalled?500:0);
         const retry=this.homeRetry=setTimeout(()=>{
             if(this.homeRetry!==retry)return;
             this.homeRetry=null;
@@ -252,11 +261,16 @@ class Stage {
             this.rendererStalled=false;
             this.findRenderer();
             this.watchStartup();
-        },HOME_RETRIES_MS[this.homeRetries]);
+        },delay);
         if(this.homeRetry.unref)this.homeRetry.unref();
     }
-    findRenderer() {
-        if(this.nativeEditing || this.rendererStalled || this.gpu || this.socketProbe || !this.page)return;
+    prepareHome() {
+        // Overlap only the socket handshake with tile registration. No PLACE,
+        // frame, SHOW or input ownership before the native page is opened.
+        if(!this.page && !this.gpu)this.findRenderer(true);
+    }
+    findRenderer(preparing) {
+        if(this.nativeEditing || this.rendererStalled || this.gpu || this.socketProbe || (!this.page&&!preparing))return;
         try {
             if(!this.driver)this.driver=kitFile('renderd.js').RenderClient;
             if(this.driver.available()){
@@ -273,10 +287,11 @@ class Stage {
             if(this.log)this.log.warn('Strelka native menu (graphics unavailable): '+error.message);
             return;
         }
+        if(!this.page)return;
         this.socketProbe=setTimeout(()=>{
             this.socketProbe=null;
             this.findRenderer();
-        },250);
+        },this.page==='trip'?150:250);
         if(this.socketProbe.unref)this.socketProbe.unref();
     }
     connect() {
@@ -285,6 +300,10 @@ class Stage {
         gpu.on('ready',()=>{
             if(gpu!==this.gpu)return;
             this.lastCcu=null;
+            if(!this.page)return;
+            // An asynchronous READY replaces the HELLO deadline. In particular
+            // a busy reply must use the short retry even on a real socket.
+            this.cancelHomeRetry();
             this.present();
             this.watchStartup();
             if(this.page)this.invalidate();

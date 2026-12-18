@@ -316,6 +316,10 @@ class WazeClusterApp extends OnlineApp {
         const id=uuid || this._registeredTile || (tile && tile.uuid);
         if (!id) { this._earlyEntry=true; return; }
         this._earlyEntry=false;
+        // The manager can announce a single tap as both ENTRY_POINT and
+        // entryPointExecute. Do not tear down the home just opened by it.
+        if(this._visible && this._pages.trip && this._shownPage==='trip' &&
+            !this._atlasRequested && !this._atlasExit && this._atlasStage.isInteractive())return;
         return this._onEntryPointExecute(id);
     }
 
@@ -386,6 +390,7 @@ class WazeClusterApp extends OnlineApp {
 
     _prepareScreen(initial) {
         const foregroundStart = initial && this._startedForeground();
+        if (foregroundStart || this._pendingTile) this._atlasStage.prepareHome();
         const startGeneration = this._atlasGeneration;
         if (!foregroundStart && !this._visible) this._atlasExit = true;
         // getByName populates _rhmiStates synchronously. An early tile tap
@@ -951,6 +956,7 @@ class WazeClusterApp extends OnlineApp {
         if (this._shutdownPromise || !uuid) return Promise.resolve();
         if (this._screenStarting || this._headless || !this._rhmiStates.trip) {
             this._pendingTile = uuid;
+            if(this._screenStarting)this._atlasStage.prepareHome();
             if (this._headless && !this._screenStarting && !this.rhmiApplication && !this._waitForScreen) {
                 // In a background process the screen may arrive just after the tap.
                 let remaining = 30;
@@ -975,6 +981,8 @@ class WazeClusterApp extends OnlineApp {
         this._atlasGeneration++;
         const entry = { cancelled: false, nativeVisible: false, completed: false };
         this._atlasEntryOpen = entry;
+        // Re-selecting an already visible fallback must not collapse its rows.
+        this._firstMenuSettled = !!(this._visible && this._pages.trip && this._firstMenuSettled);
         const canOpen = () => this._atlasEntryOpen === entry && !entry.cancelled &&
             this._visible && this._atlasSurface === String(ATLAS_IDS.trip) &&
             (!this._atlasRequested || this._atlasRequested === 'trip') && !this._shutdownPromise;
@@ -1098,6 +1106,7 @@ class WazeClusterApp extends OnlineApp {
                 this._atlasSurface = null;
             }
             if (this._atlasEntryOpen) this._atlasEntryOpen.cancelled = true;
+            if(!this._atlasStage.page && this._screenStarting)this._atlasStage.disconnectRenderer();
             this._atlasStage.forgetForeground();
             this._hideAtlas();
             this._pages = this._emptyPages();
@@ -2390,21 +2399,29 @@ class WazeClusterApp extends OnlineApp {
         const interactive=this._atlasStage.isInteractive();
         // Keep only the status during cold GPU negotiation. A missing driver,
         // foreground loss, or a stalled renderer always exposes native controls.
-        if(interactive||!home||!this._atlasStage.gpu)this._firstMenuSettled=true;
-        const warming=home&&!this._firstMenuSettled&&this._atlasStage.gpu&&!this._atlasStage.rendererStalled;
+        const stage=this._atlasStage;
+        const starting=stage.gpu || (stage.socketProbe && (this._atlasEntryOpen || this._warmMenuTimer));
+        if(interactive||!home||!starting||stage.rendererStalled||stage.blocked)this._firstMenuSettled=true;
+        const warming=home && !this._firstMenuSettled;
         if(warming&&!this._warmMenuTimer){
             this._warmMenuTimer=setTimeout(()=>{
                 this._warmMenuTimer=null;
                 this._firstMenuSettled=true;
                 if(this._visible&&!this._atlasStage.isInteractive())this._renderAtlas();
-            },320);
+            },stage.gpu?1250:450);
             if(this._warmMenuTimer.unref)this._warmMenuTimer.unref();
         }
         const native=!interactive&&!warming;
         let items=atlasStage.targets(page,view);
         // Keep both checks within the first three native rows even on
         // small RHMI displays. Do not change their order on a gear change.
-        if(home && !view.active){
+        if(home){
+            // Preserve the BMW row IDs when the camera replaces the test
+            // panel. Never retarget a queued press to another command.
+            if(view.active){
+                const tests=atlasHome.menuTargets({active:false}).filter(b=>b.command==='quickHud'||b.command==='quickMap');
+                items=items.concat(tests.map(b=>Object.assign({},b,{enabled:false})));
+            }
             const priority=['tripCamera','quickHud','quickMap'];
             items=priority.map(key=>items.find(b=>b.command===key)).filter(Boolean)
                 .concat(items.filter(b=>!priority.includes(b.command)));
@@ -2444,9 +2461,10 @@ class WazeClusterApp extends OnlineApp {
             phoneMaps.outputLines(view.maps).concat(view.maps.error).filter(Boolean).join('   |   '):[view.title,view.parkingReason||view.lead].filter(Boolean).join(' · ');
         this._write(status,warming?'Маяк':home?(view.check||this._written.tripStatus||'Маяк · Главная'):
             view.previewStatus||view.cameraOutput&&view.feedback||pageStatus);
-        // Clear obsolete warnings before an upload. Telemetry updates for the
-        // same active camera can retain the preceding frame until its replacement.
-        const context = home ? [page, view.phase, view.cameraId, view.limit, view.limitScope, view.side, view.check, view.outputs].join(':')
+        // Withdraw stale camera/limit evidence immediately. Connection
+        // text alone must not replace the image with a one-row label and
+        // move every button twice. The full signature still refreshes it.
+        const context = home ? [page, view.phase, view.cameraId, view.limit, view.limitScope, view.side].join(':')
             : (page === 'cameraDetail' || page === 'geo') ? page + signature : page + (view.parkingReason||'');
         const surfaceContext=stem+':'+context;
         images.wantedContext = surfaceContext;
