@@ -69,9 +69,13 @@ async function main() {
         const landing=stage(), hero=[];
         Object.assign(landing.cv,{arc(){},polyline(){},strokeRoundRect(){},hero(...bounds){hero.push(bounds);}});
         home.drawHome(landing.cv,home.entryModel(),exit.command);
-        assert.deepStrictEqual(hero,[],'no background image on cold start');
-        for(const label of ['Тест на приборах','Тест на HUD','Размер и положение'])assert(landing.words.includes(label),label);
-        for(const word of ['Маяк','Главная','Камеры на карте','Нет связи с сервисом камер'])assert(landing.words.includes(word));
+        assert.deepStrictEqual(hero,[[268,69,651,451]],'approved Mayak hero on the home screen');
+        assert(landing.words.includes('Настроить размер'));
+        for(const label of ['Тест на приборах','Тест на HUD'])assert(!landing.words.includes(label),label);
+        assert(!home.menuTargets().some(target=>/^quick/.test(target.command)));
+        assert.deepStrictEqual(home.nativeMenuTargets(home.entryModel()).slice(1,3).map(target=>target.command),
+            ['quickHud','quickMap']);
+        for(const word of ['Маяк','Главная','Камеры на карте','Ожидание сервиса'])assert(landing.words.includes(word));
         const left=home.railTargets('trip');
         assert.strictEqual(left.length,8);
         assert(left.every((item,i)=>item.x+item.w<home.railWidth&&!left.slice(i+1).some(other=>overlaps(item,other))));

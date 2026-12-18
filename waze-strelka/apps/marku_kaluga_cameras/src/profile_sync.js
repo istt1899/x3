@@ -63,10 +63,12 @@ function within(p, ms, what) {
 /* A reader of the current user account through the SDK's typed proxy:
  * () -> Promise<id | NONE>. NONE only without the proxy or the field, for
  * good; rejected when the read gives nothing to go by. options: readMs,
- * retryMs, retryMaxMs. */
+ * retryMs, retryMaxMs, monotonicNow. */
 function sessionReader(someipBuilders, log, options) {
     const o = options || {};
     const readMs = o.readMs || READ_MS;
+    // Retry delays must survive the head unit correcting its clock after wake.
+    const now = o.monotonicNow || (() => process.uptime() * 1000);
     const retryMax = o.retryMaxMs || SETUP_RETRY_MAX_MS;
     let retryMs = o.retryMs || SETUP_RETRY_MS;
     let proxy = null;
@@ -88,7 +90,7 @@ function sessionReader(someipBuilders, log, options) {
         if (starting) {
             return starting;
         }
-        if (Date.now() < retryAt) {
+        if (now() < retryAt) {
             return Promise.reject(new Error(`${IFACE} proxy: set up again later`));
         }
         starting = within(Promise.resolve()
@@ -112,7 +114,7 @@ function sessionReader(someipBuilders, log, options) {
                 return p;
             }, (e) => {
                 starting = null;
-                retryAt = Date.now() + retryMs;
+                retryAt = now() + retryMs;
                 log.info(`driver profiles: ${e && e.message}; set up again in ${Math.round(retryMs / 1000)} s`);
                 retryMs = Math.min(retryMs * 2, retryMax);
                 throw e;
@@ -186,7 +188,7 @@ function askOnce(path, obj, done, ms) {
 
 class ProfileSync extends EventEmitter {
     /* options: control (the page's WazeClusterControl), log, readProfile,
-     * patchPath, renderPath, renderStatusPath, pollMs, replyMs, retryMs. Emits 'change' when
+     * patchPath, renderPath, renderStatusPath, pollMs, replyMs, retryMs, monotonicNow. Emits 'change' when
      * profile, own or canChooseOwn() may have changed. */
     constructor(options) {
         super();
@@ -202,6 +204,7 @@ class ProfileSync extends EventEmitter {
         this._pollMs = o.pollMs || POLL_MS;
         this._replyMs = o.replyMs || REPLY_MS;
         this._retryMs = o.retryMs || RETRY_MS;
+        this._monotonicNow = o.monotonicNow || (() => process.uptime() * 1000);
         /* the profile patchd has put in effect (NONE: none) and whether it
          * has its own settings; undefined and null until patchd has said */
         this.profile = undefined;
@@ -306,7 +309,7 @@ class ProfileSync extends EventEmitter {
     /* Tells patchd the profile that counts again (the page opened): the
      * checkbox shows what patchd has. */
     refresh() {
-        if (!this._stopped && this._confirmed !== undefined && Date.now() >= this._retryAt) {
+        if (!this._stopped && this._confirmed !== undefined && this._monotonicNow() >= this._retryAt) {
             this._ask({ cmd: 'profile', id: this._confirmed });
         }
     }
@@ -336,7 +339,7 @@ class ProfileSync extends EventEmitter {
             }
             if (agreed) {
                 this._confirmed = id;
-                if ((id !== this.profile || this._checkOutputs || this._priorityNeedsSave) && Date.now() >= this._retryAt) {
+                if ((id !== this.profile || this._checkOutputs || this._priorityNeedsSave) && this._monotonicNow() >= this._retryAt) {
                     return this._ask({ cmd: 'profile', id });
                 }
             }
@@ -395,7 +398,7 @@ class ProfileSync extends EventEmitter {
                                 this._priorityNeedsSave = !saved || !saved.ok || saved.hud_keep_shown !== 0;
                                 if (this._priorityNeedsSave) {
                                     this._log.warn('patchd did not save BMW HUD pop-up priority; will retry');
-                                    this._retryAt = Date.now() + this._retryMs;
+                                    this._retryAt = this._monotonicNow() + this._retryMs;
                                 }
                             } else {
                                 this._priorityNeedsSave = false;
@@ -409,7 +412,7 @@ class ProfileSync extends EventEmitter {
                         if (msg.cmd === 'profile') {
                             this.profile = undefined;
                             this.own = null;
-                            this._retryAt = r === undefined ? 0 : Date.now() + this._retryMs;
+                            this._retryAt = r === undefined ? 0 : this._monotonicNow() + this._retryMs;
                         } else if (r && this._confirmed !== undefined) {
                             /* refused (patchd has another profile in effect): what it has */
                             this._ask({ cmd: 'profile', id: this._confirmed });

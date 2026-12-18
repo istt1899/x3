@@ -36,9 +36,23 @@ function cards(page, state, version, parking) {
     const s = state || {}, fix = s.gpsFix || {}, clock = s.clock || {};
     const valid = Number.isFinite(fix.lat) && Math.abs(fix.lat) <= 90 &&
         Number.isFinite(fix.lon) && Math.abs(fix.lon) <= 180;
-    const gps = !state ? missing : camera.gpsClockWaiting(clock) ? 'Ожидание часов' :
-        clock.issue && clock.issue !== 'NONE' ? 'Проверить время GPS' :
-        valid ? trip.positionIssue(s) || 'Координаты приняты' : 'Ожидание координат';
+    const bridge = s.gpsBridge || {};
+    const bridgeFault = {
+        GPS_RETRY_CAPACITY_LIMIT: 'Мост GPS потерял подписку',
+        GPS_EVENT_TIMEOUT: 'Нет пакетов GPS BMW'
+    }[bridge.errorCode];
+    const clockFault = {
+        RESET_BOUNDARY_FUTURE: 'Сброс GPS: время в будущем',
+        CLOCK_DISCONTINUITY: 'Часы MGU изменились',
+        UTC_MISMATCH: 'UTC GPS расходится с MGU',
+        SOURCE_UTC_UNKNOWN: 'Нет даты и времени RMC'
+    }[clock.issue];
+    // Validated navigation or external fixes can remain usable without RMC.
+    const fallbackFix = valid && fix.source && fix.source !== 'bmw-nmea';
+    const gps = !state ? missing : fallbackFix ? trip.positionIssue(s) || 'Координаты приняты' :
+        bridgeFault || (camera.gpsClockWaiting(clock) ? 'Ожидание часов' :
+        clockFault || (clock.issue && clock.issue !== 'NONE' ? 'Проверить время GPS' :
+        valid ? trip.positionIssue(s) || 'Координаты приняты' : 'Ожидание координат'));
     const service = state ? 'Связь установлена' : 'Нет связи';
     const ride = trip.model(state, version), out = s.outputs || {}, db = s.database || {};
     const count = measure(db.count, ''), countSummary = count === missing ? missing : 'Записей: ' + count;
@@ -50,7 +64,8 @@ function cards(page, state, version, parking) {
     case '1':
         return [['Позиция GPS', gps], ['Широта / долгота', valid ? measure(fix.lat, '', 5) + ' / ' + measure(fix.lon, '', 5) : missing],
             ['Источник позиции', text(fix.source)], ['Точность', measure(fix.accuracyM, 'м', 1)],
-            ['Спутники', measure(fix.satellites, '')], ['Возраст пакета', measure(inputs.lastPacketAgeMs, 'мс')]];
+            valid ? ['Спутники', measure(fix.satellites, '')] : ['Мост GPS BMW', text(bridge.errorCode || bridge.state)],
+            ['Возраст пакета', measure(inputs.lastPacketAgeMs, 'мс')]];
     case 'service':
         return [['Сервис камер', service], ['Версия сервиса', text(s.serviceVersion)], ['Версия приложения', text(version)],
             ['Предупреждения', flag(s.enabled)], ['Результат команды', text((s.commandResult || {}).message || (s.commandResult || {}).phase)],

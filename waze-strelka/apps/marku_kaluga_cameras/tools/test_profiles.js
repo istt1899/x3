@@ -148,12 +148,14 @@ async function main() {
     await check('the reader: a proxy slow to set up, or failing to start, is rejected and set up again later, with backoff', async () => {
         const readClock = Date.now;
         let now = 0;
-        Date.now = () => now;
+        const wrongClock = Date.parse("2179-06-05T21:03:00Z");
         try {
             for (const opts of [{ buildUnavailable: 2 }, { buildHangs: 2 }, { initHangs: 2 }, { initFails: 2 }]) {
                 const b = builders(() => 'driverA', opts);
-                const read = sessionReader(b, quiet(), { readMs: 40, retryMs: 200, retryMaxMs: 2000 });
+                Date.now = () => wrongClock;
+                const read = sessionReader(b, quiet(), { readMs: 40, retryMs: 200, retryMaxMs: 2000, monotonicNow: () => now });
                 await assert.rejects(read, JSON.stringify(opts));
+                Date.now = readClock;
                 now += 199;
                 await assert.rejects(read, /set up again later/, 'not set up again before the backoff');
                 assert.strictEqual(b.built.length, 1);
@@ -374,6 +376,37 @@ async function main() {
     });
 
     await render.close();
+    await check('clock correction after wake retries profile and restores only the saved map destinations', async () => {
+        const saved = new FakePatch(PSOCK);
+        const renderer = new FakeRender(RSOCK);
+        const readClock = Date.now;
+        const wrongOffset = Date.parse('2179-06-05T21:03:00Z') - readClock();
+        saved.map = settings(1, 0, 0, 0, 0, 0);
+        saved.profileMute = true;
+        renderer.cluster = 0;
+        renderer.hud = 0;
+        await saved.listen();
+        await renderer.listen();
+        const log = quiet();
+        const boot = new ProfileSync({ readProfile: () => Promise.resolve('driverClock'),
+            patchPath: PSOCK, renderPath: RSOCK, pollMs: POLL, replyMs: 100, retryMs: 200, log });
+        try {
+            Date.now = () => readClock() + wrongOffset;
+            boot.start();
+            await until('first timed-out profile', () => log.lines.some((l) => /patchd did not take profile: no answer/.test(l)));
+            Date.now = readClock;
+            saved.profileMute = false;
+            await until('saved cluster restored', () => boot.profile === 'driverClock' && renderer.cluster === 1 && !boot._checkOutputs);
+            assert.deepStrictEqual([renderer.cluster, renderer.hud], [1, 0]);
+            assert.deepStrictEqual([saved.map.cluster, saved.map.hud], [1, 0], 'the saved choice is preserved');
+            assert.deepStrictEqual(renderer.received, [{ cmd: 'cluster', on: '1' }], 'only the saved destination turned on');
+        } finally {
+            Date.now = readClock;
+            boot.stop();
+            await renderer.close();
+            await saved.close();
+        }
+    });
     await check('cold start: restores cluster only and BMW HUD priority with a late renderer and phone reconnect', async () => {
         const saved = new FakePatch(PSOCK);
         const late = new FakeRender(RSOCK);

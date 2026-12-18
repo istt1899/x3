@@ -29,13 +29,18 @@ function railTargets(page) {
 const cameraButton = button('tripCamera', 'Открыть камеру', railWidth + 680, 135, 588, 58);
 const mapButton = button('tripMaps', 'Проверить вывод карты', railWidth + 680, 247, 588, 54);
 const regionsButton = button('tripDatabase', 'Открыть базы', railWidth + 680, 359, 588, 54);
-const editButton = button(scene.open, 'Размер и положение', railWidth + 44, 407, 484, 54);
+const editButton = button(scene.open, 'Настроить размер', railWidth + 44, 407, 484, 54);
 const exitButton = button('atlasExit', 'Выход', 1412, 12, 145, 45);
 const instruments=button('quickMap','Тест на приборах',railWidth+44,248,528,62);
 const projection=button('quickHud','Тест на HUD',railWidth+44,322,528,62);
-function menuTargets(view) {
-    const first = view && !view.active ? [instruments,projection] : [];
-    return [cameraButton,mapButton,regionsButton,editButton].concat(first,[exitButton],railTargets('trip'));
+function menuTargets() {
+    return [cameraButton,mapButton,regionsButton,editButton,exitButton].concat(railTargets('trip'));
+}
+function nativeMenuTargets(view) {
+    // These controls belong to the BMW fallback list only. The graphical
+    // menu has its original hero and opens calibration through Settings.
+    const tests=[projection,instruments].map(test=>Object.assign({},test,{enabled:!view.active}));
+    return [cameraButton].concat(tests,[mapButton,regionsButton,editButton,exitButton],railTargets('trip'));
 }
 
 function model(state, version, centralScale, phoneStatus, regionStatus, parking) {
@@ -85,12 +90,9 @@ function drawHome(c, v, focus) {
     label(c, 'Поездка', x + 44, 49, 37, p.text, true);
     if (v.active) scene.hero(c, v, x + 23, 91, 603, 296);
     else {
-        c.roundRect(x+24,88,578,395,16,p.panel);
-        label(c,v.onRoad?'Предупреждения':'Проверка уведомлений',x+44,138,33,p.text,true,535);
-        label(c,v.check,x+44,187,25,p.ink,true,532);
-        label(c,v.onRoad?'Тесты доступны на стоянке':'Положение и размер можно менять в режиме P',x+44,222,21,p.dim,false,532);
-        drawButton(c,instruments,focus,true);
-        drawButton(c,projection,focus);
+        c.hero(x, 69, 651, 451);
+        label(c, 'Камеры', x + 44, 150, 46, p.text, true, 560);
+        label(c, scene.phases[v.phase] || 'Поездка', x + 44, 258, 44, p.ink, true, 565);
     }
     drawButton(c, editButton, focus);
 
@@ -103,7 +105,7 @@ function drawHome(c, v, focus) {
         const y = 74 + i * 112;
         label(c, title, x + 681, y + 34, 20, p.dim);
         label(c, status, x + 681, y + 58, 24, p.text, false, 585);
-        drawButton(c, action, focus, v.active && i === 0);
+        drawButton(c, action, focus, i === 0);
         if (i < 2) c.line(x + 681, y + 122, x + 1268, y + 122, 1, p.line);
     });
     const output = v.outputs.split(' • ');
@@ -139,4 +141,4 @@ function drawSummary(c, v, title) {
     c.line(28, 198, 1570, 198, 1, p.line);
     label(c, v.outputs, 28, 228, 23, p.dim, false, 1530);
 }
-module.exports = {colors, railWidth, menuTargets, railTargets, section, drawRail, model, entryModel, drawHome, drawSummary, distance: scene.distance};
+module.exports = {colors, railWidth, menuTargets, nativeMenuTargets, railTargets, section, drawRail, model, entryModel, drawHome, drawSummary, distance: scene.distance};

@@ -33,7 +33,8 @@ class BmwGpsBridge extends EventEmitter {
         this.timeoutMs = o.timeoutMs || 10000;
         this.staleMs = o.staleMs || 15000;
         this.heartbeatMs = o.heartbeatMs || 5000;
-        this.now = o.now || Date.now;
+        // A UTC correction on wake is unrelated to the age of an event.
+        this.now = o.now || (() => process.uptime() * 1000);
         this.running = false; this.enabled = true; this.state = 'stopped'; this.errorCode = null;
         this.generation = 0; this.connecting = false; this.subscribed = false;
         this.attemptId = 0; this.attempt = null; this.attempts = new Set(); this.failures = 0;
@@ -130,7 +131,7 @@ class BmwGpsBridge extends EventEmitter {
             this.setState('unavailable', 'GPS_RETRY_CAPACITY_LIMIT');
             return; // A late pending builder settling can free a slot.
         }
-        const attempt = { id: ++this.attemptId, generation, pending: true, subscriptionStarted: false, deadline: null };
+        const attempt = { id: ++this.attemptId, generation, pending: true, subscriptionStarted: false, subscriptionConfirmed: false, deadline: null };
         this.attempt = attempt; this.attempts.add(attempt);
         this.connecting = true;
         this.setState('starting', null);
@@ -164,6 +165,7 @@ class BmwGpsBridge extends EventEmitter {
             if (!this.active(attempt)) return;
             clearTimeout(attempt.deadline); this.deadline = null; this.connecting = false;
             if (!p) return;
+            attempt.subscriptionConfirmed = true;
             this.subscribed = true; this.failures = 0;
             this.lastEventAt = this.now();
             this.setState('subscribed', null);
@@ -176,7 +178,20 @@ class BmwGpsBridge extends EventEmitter {
         });
     }
     event(payload, generation, attempt) {
-        if (!this.current(generation) || (attempt && !this.active(attempt))) return;
+        if (!this.current(generation)) return;
+        if (attempt && !this.active(attempt)) {
+            // A sleeping BMW service can resume an existing registration.
+            // At the retry ceiling only, recover one confirmed registration
+            // without allocating another native slot. The wake-up event
+            // itself may be cached; only subsequent events reach the daemon.
+            if (this.attempt || this.connecting || this.errorCode !== 'GPS_RETRY_CAPACITY_LIMIT' ||
+                !attempt.subscriptionConfirmed || !this.attempts.has(attempt) || !validPayload(payload)) return;
+            this.attempt = attempt;
+            this.subscribed = true; this.failures = 0;
+            this.lastEventAt = this.now();
+            this.setState('subscribed', null);
+            return;
+        }
         if (!validPayload(payload)) {
             this.invalidPayloads++;
             this.setState('error', 'NMEA_PAYLOAD_INVALID');

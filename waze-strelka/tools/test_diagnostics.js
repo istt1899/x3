@@ -2,11 +2,21 @@
 const assert=require('assert'),fs=require('fs'),path=require('path'),os=require('os'),EventEmitter=require('events');
 const service=require('../native/marku-kaluga-cameras/files/marku-kaluga-cameras');
 const view=require('../apps/marku_kaluga_cameras/src/diagnostics_view');
+const atlas=require('../apps/marku_kaluga_cameras/src/atlas-diagnostics');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'camera-diagnostic-'));
 const socket=process.platform==='win32'?'\\\\.\\pipe\\camera-diagnostic-'+process.pid:path.join(dir,'ctl.sock');
 const gps=new EventEmitter();gps.start=gps.close=()=>{};
 let fix=null,shown=null;gps.current=()=>fix;
 async function main(){
+ const gpsSummary=state=>atlas.cards('0',state)[0][1];
+ const missingRmc={clock:{issue:'SOURCE_UTC_UNKNOWN'}};
+ assert.strictEqual(gpsSummary(missingRmc),'Нет даты и времени RMC');
+ const lostBridge=Object.assign({},missingRmc,{gpsBridge:{state:'unavailable',errorCode:'GPS_RETRY_CAPACITY_LIMIT'}});
+ assert.strictEqual(gpsSummary(lostBridge),'Мост GPS потерял подписку');
+ assert(atlas.cards('1',lostBridge).some(row=>row[1]==='GPS_RETRY_CAPACITY_LIMIT'));
+ const fallback=Object.assign({},lostBridge,{gpsFix:{source:'bmw-navigation',lat:54,lon:36}});
+ assert.strictEqual(gpsSummary(fallback),'Координаты приняты');
+ assert.strictEqual(gpsSummary(Object.assign({},fallback,{guidance:{gpsReason:'UTC_EXPIRED'}})),'Координаты GPS устарели');
  let app;
  try{
   await new Promise((resolve,reject)=>{app=service.start({dataDir:dir,socket,gps,onListening:resolve,onError:reject,

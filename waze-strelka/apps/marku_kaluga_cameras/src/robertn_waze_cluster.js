@@ -296,7 +296,7 @@ class WazeClusterApp extends OnlineApp {
         this.on('entryPointExecute', (uuid) => this._requestTile(uuid));
         this.on('changeVisibility', (data) => {
             if (!data) return;
-            if (isTrue(data.visible) && data.reason === 'ENTRY_POINT' && !this._visible) {
+            if (isTrue(data.visible) && data.reason === 'ENTRY_POINT') {
                 this._requestTile();
             } else if (isTrue(data.visible) && this._headless && this._pendingTile) {
                 this._onEntryPointExecute(this._pendingTile);
@@ -318,8 +318,10 @@ class WazeClusterApp extends OnlineApp {
         this._earlyEntry=false;
         // The manager can announce a single tap as both ENTRY_POINT and
         // entryPointExecute. Do not tear down the home just opened by it.
-        if(this._visible && this._pages.trip && this._shownPage==='trip' &&
-            !this._atlasRequested && !this._atlasExit && this._atlasStage.isInteractive())return;
+        const opening=this._atlasEntryOpen;
+        if(this._shownPage==='trip' && !this._atlasExit && this._atlasStackForeground!==false &&
+            ((opening && !opening.cancelled && !opening.completed) ||
+            (this._visible && this._pages.trip && !this._atlasRequested)))return;
         return this._onEntryPointExecute(id);
     }
 
@@ -1796,7 +1798,8 @@ class WazeClusterApp extends OnlineApp {
                     this._components[name]=control;
                     const keepRange=()=>{
                         if(this._visible&&this._atlasSurface===stem&&!this._atlasStage.isInteractive()&&
-                            ['cameraDetail','calibration','position'].includes(page))this._atlasStage.keepNativeEditor();
+                            (['cameraDetail','calibration','position'].includes(page) ||
+                                this._atlasStage.view && this._atlasStage.view.edit))this._atlasStage.keepNativeEditor();
                     };
                     control.on('focus',event=>{
                         if(event&&isTrue(event.focus===undefined?event.value:event.focus))keepRange();
@@ -2135,7 +2138,9 @@ class WazeClusterApp extends OnlineApp {
         const page=this._shownPage,stage=this._atlasStage;
         if (!this._visible || !this._pages[page] || stage.page!==page || !stage.view) return;
         if(!name.startsWith('atlasValue:'))this._flushAtlasInput();
-        const item=atlasStage.actionTarget(page,stage.view,name);
+        const item=atlasStage.actionTarget(page,stage.view,name) ||
+            (page==='trip' && !stage.isInteractive() &&
+                atlasHome.nativeMenuTargets(stage.view).find(target=>target.command===name && target.enabled!==false));
         if(!item)return;
         if(page==='geo' && this._atlasGeoMap && this._atlasGeoMap.command(name)){
             this._renderAtlas();
@@ -2412,20 +2417,9 @@ class WazeClusterApp extends OnlineApp {
             if(this._warmMenuTimer.unref)this._warmMenuTimer.unref();
         }
         const native=!interactive&&!warming;
-        let items=atlasStage.targets(page,view);
-        // Keep both checks within the first three native rows even on
-        // small RHMI displays. Do not change their order on a gear change.
-        if(home){
-            // Preserve the BMW row IDs when the camera replaces the test
-            // panel. Never retarget a queued press to another command.
-            if(view.active){
-                const tests=atlasHome.menuTargets({active:false}).filter(b=>b.command==='quickHud'||b.command==='quickMap');
-                items=items.concat(tests.map(b=>Object.assign({},b,{enabled:false})));
-            }
-            const priority=['tripCamera','quickHud','quickMap'];
-            items=priority.map(key=>items.find(b=>b.command===key)).filter(Boolean)
-                .concat(items.filter(b=>!priority.includes(b.command)));
-        }
+        // Native tests have stable row IDs and never become hidden graphical
+        // touch targets. Disable them during an active warning.
+        const items=home?atlasHome.nativeMenuTargets(view):atlasStage.targets(page,view);
         const selector='atlasSection'+stem, sections=atlasHome.railTargets(page);
         this._writeCell(selector,'HeaderText','Раздел','Text');
         sections.forEach((entry,row)=>this._writeCell(selector,'ItemText',entry.label,'Text',row));

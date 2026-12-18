@@ -124,6 +124,54 @@ async function until(check) { const deadline = Date.now() + 2000; while (!check(
         assert(subscriptionControl.messages.some((message) => message.cmd === 'vehicle-nmea'));
     } finally { subscribing.stop(); }
 
+    // Confirmed native registrations may resume after BMW sleeps.
+    // Exhaust the bounded replacements without losing recovery on wake.
+    const wakeControl = localControl(), wakeCallbacks = [];
+    let wakeNow = 1000, wakeBuilds = 0;
+    const wake = new BmwGpsBridge({ control: wakeControl, now: () => wakeNow,
+        heartbeatMs: 5, staleMs: 10, retryMs: 5, retryMaxMs: 10, timeoutMs: 100,
+        builders: { buildAndInitTypedProxy() {
+            wakeBuilds++;
+            return Promise.resolve({ updatePosition: { subscribe(callback) {
+                wakeCallbacks.push(callback); return Promise.resolve();
+            } } });
+        } } });
+    const wakePackets = () => wakeControl.messages.filter(message => message.cmd === 'vehicle-nmea').length;
+    try {
+        wake.start();
+        for (let i = 0; i < wake.maxAttempts; i++) {
+            await until(() => wake.subscribed && wakeCallbacks.length === i + 1);
+            wakeCallbacks[i]({ nmeaString: nmea });
+            assert.strictEqual(wakePackets(), i + 1);
+            wakeNow += 30;
+            await until(() => !wake.subscribed);
+        }
+        await until(() => wake.errorCode === 'GPS_RETRY_CAPACITY_LIMIT');
+        assert.strictEqual(wakeBuilds, wake.maxAttempts);
+        wakeCallbacks[0]({ nmeaString: 'invalid' });
+        assert.strictEqual(wake.errorCode, 'GPS_RETRY_CAPACITY_LIMIT');
+        const beforeWake = wakePackets();
+        // Keep the first returning event as a liveness signal, not a fix.
+        wakeCallbacks[1]({ nmeaString: nmea });
+        assert.strictEqual(wake.subscribed, true);
+        assert.strictEqual(wakePackets(), beforeWake);
+        wakeCallbacks[0]({ nmeaString: nmea });
+        wakeCallbacks[2]({ nmeaString: nmea });
+        assert.strictEqual(wakePackets(), beforeWake, 'other retired callbacks remain inert');
+        wakeCallbacks[1]({ nmeaString: nmea });
+        assert.strictEqual(wakePackets(), beforeWake + 1);
+        assert.strictEqual(wakeBuilds, wake.maxAttempts);
+        assert.strictEqual(wake.attempts.size, wake.maxAttempts);
+
+        wake.stop();
+        wake.start();
+        await until(() => wake.errorCode === 'GPS_RETRY_CAPACITY_LIMIT');
+        const afterRestart = wakePackets();
+        wakeCallbacks.forEach(callback => callback({ nmeaString: nmea }));
+        assert.strictEqual(wake.errorCode, 'GPS_RETRY_CAPACITY_LIMIT', 'old generation cannot recover');
+        assert.strictEqual(wakePackets(), afterRestart);
+    } finally { wake.stop(); }
+
     let stoppedBuilds = 0;
     const stoppedRetry = new BmwGpsBridge({ control: localControl(), retryMs: 30, heartbeatMs: 100,
         builders: { buildAndInitTypedProxy() { stoppedBuilds++; return Promise.reject(new Error('temporary')); } } });

@@ -32,7 +32,7 @@ const contentLeft=home.railWidth, contentScale=(width-contentLeft)/width;
 const localX=x=>(x-contentLeft)/contentScale;
 function rectInContent(r){return Object.assign({},r,{x:contentLeft+r.x*contentScale,w:r.w*contentScale});}
 function targets(page,view) {
-    if(page==='trip')return home.menuTargets(view);
+    if(page==='trip')return home.menuTargets();
     const local=(view.buttons||[]).map(button=>{
         const target=rectInContent(button);
         if(button.track)target.track=rectInContent(button.track);
@@ -186,7 +186,8 @@ class Stage {
     }
     set(page,view,signature) {
         const changed=this.page!==page;
-        if(changed||page==='cameraDetail'&&!view.cameraOutput)this.nativeEditing=false;
+        if(changed || page==='cameraDetail'&&!view.cameraOutput ||
+            this.view && this.view.edit && view && !view.edit)this.nativeEditing=false;
         const resumed=this.suspended;
         if(changed){
             this.cancelHomeRetry();
@@ -233,22 +234,23 @@ class Stage {
         this.homeRetry=null;
     }
     needsHandshake() {
-        // The read-only camera summary can recover in place. Its position editor
-        // shares this page ID and must keep the native BMW slider until Back.
-        const summary=this.page==='cameraDetail' && this.view && !this.view.cameraOutput;
-        return (this.page==='trip' || summary) && !this.suspended && !this.nativeEditing && !this.blocked &&
-            !this.recoveringForeground && !this.placement && !this.owns() && (!!this.gpu || this.rendererStalled);
+        // Restore the graphical layer on the section the driver is viewing.
+        // Keep native editors usable until the driver returns from editing.
+        const editable=this.view && (this.view.edit || this.view.cameraOutput ||
+            this.page==='calibration' || this.page==='position');
+        return !!(this.page && !editable && !this.suspended && !this.nativeEditing && !this.blocked &&
+            !this.recoveringForeground && !this.placement && !this.owns() && (!!this.gpu || this.rendererStalled));
     }
     watchStartup() {
         // READY is a snapshot. A busy controller at launch can leave a
         // perfectly live socket without input capabilities for the whole visit.
         if(!this.needsHandshake()){this.cancelHomeRetry();return;}
-        const homePage=this.page==='trip';
-        if(this.homeRetry || (!homePage && this.homeRetries>=CAMERA_RETRIES_MS.length))return;
+        const cameraSummary=this.page==='cameraDetail';
+        if(this.homeRetry || (cameraSummary && this.homeRetries>=CAMERA_RETRIES_MS.length))return;
         const gpu=this.gpu;
         // A busy controller is a snapshot. Refresh quickly, then probe slowly
-        // while Home is visible. Give an unanswered HELLO time to complete.
-        const delays=homePage?HOME_RETRIES_MS:CAMERA_RETRIES_MS;
+        // while a regular section is visible. Give HELLO time to complete.
+        const delays=cameraSummary?CAMERA_RETRIES_MS:HOME_RETRIES_MS;
         const delay=Math.max(delays[Math.min(this.homeRetries,delays.length-1)],gpu&&!gpu.ready?1100:this.rendererStalled?500:0);
         const retry=this.homeRetry=setTimeout(()=>{
             if(this.homeRetry!==retry)return;

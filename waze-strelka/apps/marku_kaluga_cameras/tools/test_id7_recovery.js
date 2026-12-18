@@ -84,6 +84,39 @@ function reconnectScreen(){
     assert(!hidden.homeRetry);
     hidden.close();
 }
+async function diagnosticsRecovery(){
+    const h=create(), app=h.app, stage=app._atlasStage;
+    stage.driver=Display;
+    Display.modes=['busy','ready'];
+    const homeState=h.ui.containers[113].name;
+    app._registeredTile='mayak';
+    h.rhmi.openEntryState=()=>h.enter(homeState);
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    try{
+        await app._setupRhmi();
+        await h.enter(homeState);
+        const first=stage.gpu;
+        assert(stage.homeRetry && !stage.isInteractive());
+        await app._atlasAction('atlasNav:diagnostics');
+        assert.strictEqual(stage.page,'diagnostics');
+        assert(h.byName.atlasSection4.visible && stage.homeRetry);
+        expire(stage.homeRetry);
+        assert(first.closed && stage.gpu!==first);
+        stage.gpu.emit('state',{front:true,onScreen:true});
+        assert(stage.isInteractive() && !h.byName.atlasSection4.visible);
+        assert.strictEqual(stage.page,'diagnostics');
+        h.rhmi.emit('applicationStackChanged',{OTHER_APP:1});
+        h.rhmi.emit('applicationStackChanged',{ROOT_APP:1});
+        app.emit('changeVisibility',{visible:true,reason:'ENTRY_POINT'});
+        await tick();
+        assert.strictEqual(h.current(),homeState,'tile must override a previous diagnostics visit');
+        assert.strictEqual(stage.page,'trip');
+        const open=h.rhmi.opened.length;
+        app.emit('entryPointExecute','mayak');
+        await tick();
+        assert.strictEqual(h.rhmi.opened.length,open,'duplicate entry event must not reset Home');
+    }finally{stage.close();h.close();}
+}
 async function cameraRecovery(next) {
     const h=create({parked:true}),app=h.app,stage=app._atlasStage;
     const ok={allowed:true}, state={enabled:true,outputs:{hud:true,cluster:true},cardLayout:defaultLayouts(),
@@ -243,7 +276,7 @@ async function nativeTrip(){
         assert(!sent('outputs').length&&!sent('card-layout').length);
     }finally{app._stopAtlasPreview(true);stage.close();h.close();}
 }
-(async()=>{reconnectScreen();await recoverService();await nativeTrip();
+(async()=>{reconnectScreen();await diagnosticsRecovery();await recoverService();await nativeTrip();
     for(const mode of ['restore','timeout','editor','back'])await cameraRecovery(mode);
     console.log('PASS camera recovery, stale display, bounded retries, native editor and Back');
     console.log('PASS ID7 launch, bounded READY retries, real socket recovery without replay, native trip, parked HUD isolation and P loss');
