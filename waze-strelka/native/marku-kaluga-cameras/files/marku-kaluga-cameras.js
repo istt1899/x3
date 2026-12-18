@@ -113,7 +113,7 @@ function start(options) {
   var settingsPath = path.join(dataDir, 'settings.json'), settings;
   try { settings = readSettings(settingsPath); }
   catch (e) { storageError = e.message; settings = { enabled: true, outputs: { cluster: false, hud: false }, hudOpacityPct: 100, cardLayout: cardLayout.defaultLayouts(), cardComposition: cardComposition.normalize(), alertPreferences: alertPreferences.normalize(), overspeedPreferences: warningPolicy.normalize() }; }
-  var state = { serviceVersion: '0.13.19', enabled: settings.enabled, outputs: settings.outputs, hudOpacityPct: settings.hudOpacityPct,
+  var state = { serviceVersion: '0.13.28', enabled: settings.enabled, outputs: settings.outputs, hudOpacityPct: settings.hudOpacityPct,
     cardLayout: settings.cardLayout, centerCameraScalePct: settings.centerCameraScalePct || null,
     layoutPreview: null, layoutPreviewResult: null, layoutPreviewTrace: [], atlasSamplesRevision: 0,
     cardComposition: settings.cardComposition,
@@ -693,6 +693,11 @@ function start(options) {
       !Number.isFinite(fix.extrapolatedMs) && (!guidanceHeld || state.guidance.holdReason === 'CAMERA_PASSED') ?
       guidance.nextAlert() : null;
     if (state.alert) state.alert.displayLimit = require('./display-limit').select(state.alert);
+    // Keep navigation, hold and parking guards based on their original inputs.
+    // Replace speed only after the current approach has been selected.
+    var bmw = state.vehicleMotion;
+    var useBmw = bmw.code === 'READY' && Number.isFinite(bmw.speedKmh) && bmw.speedKmh >= 0 && bmw.speedKmh <= 400;
+    if (warningFix && useBmw) warningFix = Object.assign({}, warningFix, {speedKmh:bmw.speedKmh});
     state.speedWarning = warningPolicy.evaluate(state.alert,warningFix,now,settings.overspeedPreferences);
     if(roadBlocked)state.speedWarning.reason=motion.conflict?'MOTION_CONFLICT':'MOTION_EPOCH_MISMATCH';
     else if(!settings.enabled)state.speedWarning.reason='DISABLED';
@@ -700,7 +705,10 @@ function start(options) {
     else if(state.gpsHold.reason==='GPS_HOLD' && (!fix || now - fix.timeMs > 3000))state.speedWarning.reason='GPS_STALE';
     else if(!validPosition(warningFix,now))state.speedWarning.reason=fix?'GPS_INVALID':'GPS_MISSING';
     else if(!state.alert&&state.nearest&&state.nearest.filterMatched===false)state.speedWarning.reason='TYPE_DISABLED';
-    if (state.alert) { state.alert.speedKmh = warningFix ? warningFix.speedKmh : null; state.alert.overspeed = state.speedWarning.overspeed; state.alert.speedWarning = state.speedWarning;
+    if (state.alert) {
+      state.alert.speedKmh = warningFix && Number.isFinite(warningFix.speedKmh) ? warningFix.speedKmh : null;
+      state.alert.speedSource = state.alert.speedKmh === null ? null : useBmw ? 'BMW' : 'GPS';
+      state.alert.overspeed = state.speedWarning.overspeed; state.alert.speedWarning = state.speedWarning;
       if (warningFix && Number.isFinite(warningFix.headingDeg)) state.alert.captureClass = captureData.classify(state.alert.capture, warningFix.headingDeg, state.alert.cameraFacing); }
     if (state.alert) {
       state.alert.nextCamera = state.nextAlert;

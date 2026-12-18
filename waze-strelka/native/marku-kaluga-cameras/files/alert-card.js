@@ -59,12 +59,20 @@ function presentation(alert) {
     const rawSpeed = Number.isFinite(alert.speedKmh) && alert.speedKmh >= 0 && alert.speedKmh <= 400 ? alert.speedKmh : null;
     const speed = rawSpeed === null ? null : Math.round(rawSpeed), warning = alert.speedWarning || {};
     const overspeed = alert.roadConfirmed === true && alert.overspeed === true && roadLimit !== null && roadLimit === limit && rawSpeed !== null && rawSpeed > roadLimit;
+    // The red threshold follows the integer actually on screen. Flash and
+    // audio offsets never move it, nor can a stale/ambiguous limit trigger it.
+    const speedRed = !alert.test && !alert.calibration && !alert.gpsHeld &&
+        alert.filterMatched !== false && alert.roadConfirmed === true &&
+        selected.state === 'known' && Number.isInteger(limit) && limit > 0 && limit <= 300 &&
+        (roadLimit === limit || (roadLimit === null && ['posted','map'].includes(limitScope))) &&
+        warning.speedUsable === true &&
+        speed !== null && speed > limit + 20;
     const hiddenBoundary = Number.isFinite(warning.displayBoundaryKmh) && rawSpeed > warning.displayBoundaryKmh && speed <= warning.displayBoundaryKmh ? warning.displayBoundaryKmh :
         overspeed && speed <= roadLimit ? roadLimit : null;
     const direction = confirmedDirection(alert);
     const distanceStale = alert.gpsHeld === true;
     const distance = Number.isFinite(alert.displayDistanceM) && alert.displayDistanceM >= 0 ? alert.displayDistanceM : alert.distanceM;
-    return { controls, extraControls: Math.max(0, known.length - controls.length), limit, limitScope, speed,
+    return { controls, extraControls: Math.max(0, known.length - controls.length), limit, limitScope, speed, speedRed,
         speedText:speed===null?'—':hiddenBoundary===null?String(speed):'>'+hiddenBoundary, direction, captureClass: direction, orientation: orientationOf(alert), nextCamera: nextCameraOf(alert),
         distance: !distanceStale && Number.isFinite(distance) && distance >= 0 ? Math.round(distance) : null, distanceStale,
         mode: alert.positionKind === 'intersection' ? 'Ориентир' : alert.roadConfirmed === true ? (alert.controlScope === 'enforcement-location' ? 'Рубеж' : 'По дороге') : 'Рядом',
@@ -281,9 +289,10 @@ function card(alert, _target, profile) {
     }
     if (content.direction) drawDirection();
     if (content.speed) {
-        const emphasized = model.overspeed && (!model.flashActive || model.flashPhase);
+        const speedInk = model.speedRed ? (model.flashActive && !model.flashPhase ? [255, 54, 51] : red) :
+            model.overspeed && (!model.flashActive || model.flashPhase) ? amber : white;
         const size = measure(model.speedText, 32) <= 78 ? 32 : 24;
-        rightAligned(model.speedText, 305, 60, size, emphasized ? red : white);
+        rightAligned(model.speedText, 305, 60, size, speedInk);
         rightAligned('км/ч', 305, 76, 18, muted);
     }
     if (model.calibration) calibrationOutline();

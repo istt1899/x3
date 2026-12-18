@@ -133,7 +133,7 @@ function drawSummary(c, v, title) {
         c.line(x - 22, 25, x - 22, 187, 1, p.line);
         label(c, title, x, 58, 29, p.dim, false, 300);
         const size = i === 1 && v.limit === null && v.active ? 37 : 56 * v.centralScale / 100;
-        label(c, value, x, 139, size, p.ink, true, 300);
+        label(c, value, x, 139, size, i === 2 && v.speedRed ? '#ff5a58' : p.ink, true, 300);
     });
     if (v.active && v.limitNote) label(c, v.limitNote, 897, 177, 24, p.dim, false, 310);
     c.line(28, 198, 1570, 198, 1, p.line);

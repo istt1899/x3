@@ -16,9 +16,37 @@ async function start(dir,withAudio){
   dimmer:{update:function(){},status:function(){return'off';},close:function(){}},
   storeFactory:function(options){options.initial.zones=JSON.parse(fs.readFileSync(path.join(base,'road-zones.json'),'utf8')).zones;return{current:function(){return options.initial;},status:function(){return{phase:'idle'};},close:function(){}};},onListening:resolve,onError:reject});});apps.push(app);
  var client=net.connect(socket),states=[],buf='';clients.push(client);client.setEncoding('utf8');client.on('error',function(){});client.on('data',function(bytes){buf+=bytes;var i;while((i=buf.indexOf('\n'))>=0){var r=JSON.parse(buf.slice(0,i));buf=buf.slice(i+1);if(r.state)states.push(r.state);}});await until(function(){return states.length;});
- return{app:app,calls:calls,gps:gps,shown:function(){return shown;},id:function(id){current=Object.assign({},current,{id:id});},step:async function(speed,dt){clock+=dt===undefined?500:dt;gps.fix.speedKmh=speed;gps.fix.timeMs=gps.fix.motionTimeMs=clock;app.tick();await turn();app.tick();},command:async function(patch){var id='warning-'+(++seq);client.write(JSON.stringify(Object.assign({requestId:id},patch))+'\n');await until(function(){return states.some(function(s){return s.commandResult&&s.commandResult.requestId===id&&s.commandResult.phase!=='requested';});});return states.filter(function(s){return s.commandResult&&s.commandResult.requestId===id;}).pop();}};
+ return{client:client,app:app,calls:calls,gps:gps,shown:function(){return shown;},id:function(id){current=Object.assign({},current,{id:id});},step:async function(speed,dt){clock+=dt===undefined?500:dt;gps.fix.speedKmh=speed;gps.fix.timeMs=gps.fix.motionTimeMs=clock;app.tick();await turn();app.tick();},command:async function(patch){var id='warning-'+(++seq);client.write(JSON.stringify(Object.assign({requestId:id},patch))+'\n');await until(function(){return states.some(function(s){return s.commandResult&&s.commandResult.requestId===id&&s.commandResult.phase!=='requested';});});return states.filter(function(s){return s.commandResult&&s.commandResult.requestId===id;}).pop();}};
+}
+async function verifySpeedSource(){
+ const trip=require('../apps/marku_kaluga_cameras/src/trip_view');
+ const home=require('../apps/marku_kaluga_cameras/src/atlas-home');
+ const dir=path.join(root,'speed-source');fs.mkdirSync(dir);
+ const run=await start(dir,false);
+ await run.step(85);
+ for(const kmh of [100,80,81,0,100,null]){
+   run.client.write(JSON.stringify({cmd:'vehicle-speed',raw:kmh===null?null:kmh*64,sampledAtBootSec:Math.floor(os.uptime())})+'\n');
+   await until(()=>run.app.state().vehicleMotion.speedKmh===kmh);
+   const alarm=run.shown(), expected=kmh===null?85:kmh, view=trip.model(run.app.state());
+   assert.strictEqual(alarm.speedSource,kmh===null?'GPS':'BMW');
+   assert.strictEqual(alarm.presentation.speedText,String(expected));
+   assert.strictEqual(view.speed,expected);
+   assert.strictEqual(view.speedRed,expected>=81);
+   assert.strictEqual(run.app.state().speedWarning.speedKmh,expected);
+   assert.strictEqual(run.gps.fix.speedKmh,85,'navigation speed must not be overwritten');
+   const labels=[];
+   home.drawSummary({fillRect(){},roundRect(){},circle(){},line(){},textWidth(){return 10;},text(value,x,y,size,color){labels.push([value,color]);}},
+       home.model(run.app.state()));
+   assert(labels.some(pair=>pair[0]===expected+' км/ч' && (pair[1]==='#ff5a58')===(expected>=81)));
+ }
+ run.client.end();
+ await until(()=>run.app.state().vehicleMotion.code==='NO_SIGNAL');
+ assert.strictEqual(run.shown().speedSource,'GPS');
+ run.app.close();
+ console.log('PASS BMW speed via IPC, GPS 85 vs BMW 100, fallback, 80/81 HUD and Atlas colors');
 }
 async function main(){
+ await verifySpeedSource();
  var dir=path.join(root,'configured');fs.mkdirSync(dir);var run=await start(dir,true),app=run.app;
  assert.deepStrictEqual(app.state().overspeedPreferences,defaults);assert.strictEqual(app.state().database.coverage.sourceRecords,24246);assert.strictEqual(app.state().database.coverage.numericRoadZones,18);
  await run.command({cmd:'alert-preferences',warningDistanceM:900,cameraTypes:{belt:false}});await run.command({cmd:'hud-opacity',percent:55});

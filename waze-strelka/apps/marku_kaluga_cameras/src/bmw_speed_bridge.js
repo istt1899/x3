@@ -3,7 +3,8 @@
 
 const os = require('os');
 const INTERFACE = 'de.bmw.infotainment.vehicle.Vehicle2';
-const POLL_MS = 750;
+// Match the camera layer's 2 Hz refresh rate.
+const POLL_MS = 500;
 
 class BmwSpeedBridge {
     constructor(builders, control) {
@@ -20,6 +21,7 @@ class BmwSpeedBridge {
         if (this.timer || !this.builders || typeof this.builders.buildAndInitTypedProxy !== 'function') return;
         const generation = ++this.generation;
         this.timer = setInterval(() => this.poll(generation), POLL_MS);
+        this.poll(generation);
     }
 
     stop() {
@@ -31,7 +33,7 @@ class BmwSpeedBridge {
 
     poll(generation) {
         const control = this.control, state = control && control.state;
-        if (this.pending || !state || !state.capabilities || !state.capabilities.vehicleSpeedTest || control.link !== 'up') return;
+        if (this.pending || !state || !control.sock || !state.capabilities || !state.capabilities.vehicleSpeedTest || control.link !== 'up') return;
         if (!this.field && process.uptime() < this.retryAfter) return;
         const socket = control.sock;
         const live = () => generation === this.generation && socket === control.sock;

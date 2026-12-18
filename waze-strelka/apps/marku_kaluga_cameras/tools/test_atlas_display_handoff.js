@@ -77,6 +77,27 @@ async function stayClosed(hardwareBack) {
     } finally { stage.close(); h.close(); }
 }
 
+async function immediateHandoff() {
+    const h = create(), app = h.app, stage = app._atlasStage;
+    stage.driver = Display;
+    h.rhmi.openEntryState = () => h.enter(HOME_STATE);
+    try {
+        await app._setupRhmi();
+        await app._onEntryPointExecute('mayak');
+        const display = stage.gpu;
+        display.state(true);
+        assert(stage.isInteractive());
+        h.byName[HOME_STATE].emit('visible', {visible:false});
+        assert(!display.grabbing && !display.rects.length, 'return input to BMW before the page settle timer');
+        display.state(true);
+        display.emit('tick');
+        assert(!display.grabbing && !display.rects.length, 'late frame cannot take back input');
+        h.byName[HOME_STATE].emit('visible', {visible:true});
+        display.state(true);
+        assert(stage.isInteractive() && display.rects.length, 'reacquire on genuine page return');
+    } finally { stage.close(); h.close(); }
+}
+
 async function shortOverlay() {
     const h = create(), app = h.app, stage = app._atlasStage;
     stage.driver = {available:() => false};
@@ -367,7 +388,7 @@ layerNegotiation();
 if (!process.env.MGU_RENDERD_SOCKET) preferStoreRenderer();
 foregroundFlapping().then(backgroundLaunch)
     .then(() => stayClosed(false)).then(() => stayClosed(true))
-    .then(shortOverlay).then(() => staleNavigation(false)).then(() => staleNavigation(true)).then(() => {
+    .then(immediateHandoff).then(shortOverlay).then(() => staleNavigation(false)).then(() => staleNavigation(true)).then(() => {
     console.log('PASS Mayak display handoff, foreground recovery, background launch, exit and stale OPEN callbacks');
 }).catch(error => {
     console.error(error.stack || error);

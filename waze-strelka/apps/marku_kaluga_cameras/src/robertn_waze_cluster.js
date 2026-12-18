@@ -1024,7 +1024,7 @@ class WazeClusterApp extends OnlineApp {
         this._pages[page] = visible;
         if (!visible && this._shownPage === page) {
             this._resetAtlasPage();
-            this._atlasStage.suspendInput();
+            this._atlasStage.suspendInput(!this._atlasRequested);
         }
         if(page==='position'&&!visible||visible&&page!=='position')this._cancelCameraHold('PAGE_CHANGED');
         if(page==='calibration'&&!visible&&this._cameraPending)this._cameraPending.returnOnSaved=false;

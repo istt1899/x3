@@ -90,7 +90,9 @@ function model(state, version) {
     const motion = s.gpsMotion || {}, vehicle = s.vehicleMotion || {};
     const distance = cameraDistance(alert), held = !!(alert && alert.gpsHeld === true);
     const limit = approachLimit(alert), outputs = s.outputs || {}, layers = s.rendererDetails || {};
-    const speed = vehicle.code === 'READY' ? speedValue(vehicle.speedKmh) :
+    const card = alert && alert.presentation;
+    const useCardSpeed = card && Object.prototype.hasOwnProperty.call(alert,'speedSource');
+    const speed = useCardSpeed ? speedValue(card.speed) : vehicle.code === 'READY' ? speedValue(vehicle.speedKmh) :
         motion.state === 'stopped' || motion.state === 'moving' ? speedValue(motion.speedKmh) : null;
     const lastClear = (s.guidance || {}).lastClear || {};
     const clearAge = s.observedAtMs - lastClear.timeMs;
@@ -121,6 +123,7 @@ function model(state, version) {
     const hud = outputLabel(outputs.hud, layers.hud, s, 'hud', alert);
     const cluster = outputLabel(outputs.cluster, layers.map, s, 'map', alert);
     return {
+        speedRed:!!(useCardSpeed && !held && card.speedRed && speed !== null && limit.value === card.limit),
         outputStatus:{hud,cluster},
         active:!!alert, cameraId:alert ? short(alert.id) : '', phase, speed, distance, limit:limit.value, limitScope:limit.scope,
         text:{
@@ -291,7 +294,7 @@ function graphic(view) {
             const angle=(135+limit/6*10)*Math.PI/180;
             box(Math.round(x+Math.cos(angle)*46)-2,Math.round(y+Math.sin(angle)*46)-2,5,5,RED);
         }
-        glyph(speed,x,y-23,4,SILK);
+        glyph(speed,x,y-23,4,view.speedRed ? RED : SILK);
     }
     box(24,16,2,116,view.active ? PEACH : SOFT);
     if(view.active) {

@@ -57,7 +57,8 @@ function cards(page, state, version, parking) {
             ['Последняя ошибка', text(s.controlError || s.error)]];
     case '2':
         return [['Предупреждение', ride.text.tripCameraStatus], ['Камера', ride.active ? ride.text.tripCameraIdentity : missing],
-            ['Дистанция', measure(ride.distance, 'м')], ['Лимит', trip.limitText(trip.approachLimit(ride.active ? s.alert : null)).replace(/^Лимит[: ]+/, '')],
+            [ride.active && s.alert.speedSource ? 'Дистанция и скорость' : 'Дистанция', measure(ride.distance, 'м') + (ride.active && s.alert.speedSource ?
+                ' · ' + s.alert.speedSource + ' ' + measure(ride.speed, 'км/ч') : '')], ['Лимит', trip.limitText(trip.approachLimit(ride.active ? s.alert : null)).replace(/^Лимит[: ]+/, '')],
             ['Подход', ride.active ? ride.text.tripCameraRoad : missing], ['Основание лимита', ride.active ? ride.text.tripCameraEvidence.replace(/^Основание: /, '') : missing]];
     case '3': {
         const session=s.layoutPreview, test=s.displayTest||{}, result=s.layoutPreviewResult||{};

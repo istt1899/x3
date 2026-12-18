@@ -202,10 +202,16 @@ class Stage {
         this.key=signature;
         this.watchStartup();
     }
-    suspendInput() {
+    suspendInput(handBack) {
         // The last complete frame stays up across RHMI states. Discard
         // gestures until the compositor has drawn the destination page.
         this.suspended=true;this.inputPaused=true;this.inputFrame=false;
+        // A BMW window can take over before the RHMI stack notification.
+        // Keep the frame through the transition, never its input ownership.
+        if(handBack && this.gpu && this.gpu.ready){
+            this.gpu.grab(false);
+            this.gpu.claim([]);
+        }
         this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;
     }
     keepNativeEditor() {
@@ -314,7 +320,7 @@ class Stage {
             if(!this.front){
                 this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;gpu.grab(false);
                 if(previous)this.onFocus(null);
-            }else if(this.owns()){
+            }else if(!this.suspended && this.owns()){
                 gpu.grab(true);
                 const selected=this.selected(targets(this.page,this.view));
                 this.onFocus(selected&&selected.command);

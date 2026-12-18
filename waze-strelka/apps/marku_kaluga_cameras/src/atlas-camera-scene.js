@@ -164,7 +164,7 @@ function map(c,v,x,y,w,h){
     const right=x+w,bottom=y+h, geo=!!(v.origin&&(v.roads.length||v.active&&v.camera));
     const title=geo?(v.street||v.region||'Окрестности'):v.active?'Схема расстояния':'Данные по маршруту';
     text(c,title,x+20,y+34,24,w-(v.speed===null?44:196),C.dim,true);
-    if(v.speed!==null)text(c,v.speed+' км/ч',right-18,y+34,23,146,C.text,true,'right');
+    if(v.speed!==null)text(c,v.speed+' км/ч',right-18,y+34,23,146,v.speedRed?'#ff5a58':C.text,true,'right');
     if(!geo){
         if(!v.active || v.distance===null){
             const status={waiting:'Связь с сервисом недоступна',gps:'Ожидание актуальных координат GPS',
@@ -263,13 +263,14 @@ function drawDirection(c,v,x,y,w,size) {
 function hero(c,v,x,y,w,h) {
     const p=alertColors, k=v.centralScale/100, left=x+23, inner=w-46;
     c.roundRect(x,y,w,h,12,p.panel);
-    text(c,phases[v.phase],left,y+h*.16,24,inner,p.dim,true);
+    text(c,phases[v.phase],left,y+h*.16,24,inner-(v.active && v.speed!==null?156:0),p.dim,true);
     if(!v.active){
         text(c,v.phase==='idle'?'Активных камер нет':'Предупреждения',left,y+h*.36,34*k,inner,p.text,true);
         text(c,(v.speed===null?'—':v.speed)+' км/ч',left,y+h*.65,57*k,inner,p.text,true);
         text(c,v.text.tripCameraStatus,left,y+h*.86,21,inner,p.dim);
         return;
     }
+    if(v.speed!==null)text(c,v.speed+' км/ч',x+w-23,y+h*.16,24,148,v.speedRed?'#ff5a58':p.text,true,'right');
     text(c,v.typeLabel,left,y+h*.32,26,inner,p.text,true);
     const limitX=x+w-238, limitW=x+w-22-limitX;
     text(c,distance(v.distance),left,y+h*.60,Math.min(66,h*.23)*k,limitX-left-16,p.accent,true);

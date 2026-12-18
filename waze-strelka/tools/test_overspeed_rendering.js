@@ -96,6 +96,33 @@ for (const target of ['map', 'hud']) {
     const g = geometry, {limit,distance,speed,header} = g;
     const draw = value => card.card(value, target);
     const on = draw(a), off = draw(b);
+    function hasRedDigits(input) {
+        const pixels = crop(draw(input), speed);
+        for (let i=0; i<pixels.length; i+=4) {
+            if (pixels[i]===255 && pixels[i+1]<=90 && pixels[i+2]<=88 && pixels[i+3]===255) return true;
+        }
+        return false;
+    }
+    for (const time of [now,now+500]) {
+        for (const flash of [false,true]) {
+            for (const v of [60,61,80,80.49,80.5,81,100,80]) {
+                const input=sample(v,time,{soundEnabled:false,visualFlash:flash,soundOffsetKmh:0,visualOffsetKmh:0});
+                assert.strictEqual(hasRedDigits(input),Math.round(v)>=81, target+' speed '+v+' phase '+time);
+            }
+        }
+        const high=sample(100,time);
+        const bmw=Object.assign({},sample(5126/64,time),{speedSource:'BMW'});
+        assert.strictEqual(card.presentation(bmw).speedText,'>80');
+        assert(!hasRedDigits(bmw));
+        assert(hasRedDigits(Object.assign({},high,{limitKmh:null,postedApproachLimitKmh:60})));
+        assert(!hasRedDigits(Object.assign({},high,{limitKmh:80})));
+        assert(hasRedDigits(Object.assign({},high,{limitKmh:79})));
+        for(const patch of [{gpsHeld:true},{calibration:true},{test:true},{filterMatched:false},
+            {limitKmh:null},{limitKmh:null,limitReference:{state:'known',valueKmh:60,records:[{valueKmh:60}]}},
+            {roadConfirmed:false},{postedApproachLimitKmh:70},{speedWarning:{speedUsable:false}}]) {
+            assert(!hasRedDigits(Object.assign({},high,patch)),JSON.stringify(patch));
+        }
+    }
     assert.strictEqual(on.length, 320 * 96 * 4);
     assert.strictEqual(off.length, on.length);
     let changes = 0;

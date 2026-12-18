@@ -19,7 +19,7 @@ function patch(previous,partial){
  var result=normalize(previous);Object.keys(partial).forEach(function(k){result[k]=partial[k];});return result;
 }
 function validLimit(value){return Number.isFinite(value)&&value>0&&value<=300;}
-function soundFixOk(fix,now){
+function validSpeedFix(fix,now){
  return !!fix&&[fix.lat,fix.lon,fix.accuracyM,fix.timeMs,now].every(Number.isFinite)&&Math.abs(fix.lat)<=90&&Math.abs(fix.lon)<=180&&
      fix.accuracyM>0&&fix.accuracyM<=15&&now-fix.timeMs<=3000&&fix.timeMs<=now+500&&
      (!Object.prototype.hasOwnProperty.call(fix,'motionTimeMs')||Number.isFinite(fix.motionTimeMs)&&now-fix.motionTimeMs<=3000&&fix.motionTimeMs<=now+500)&&
@@ -27,13 +27,14 @@ function soundFixOk(fix,now){
 }
 function evaluate(alert,fix,now,raw){
  var p=normalize(raw), out={eligible:false,reason:null,limitKmh:null,speedKmh:null,overspeed:false,visualBoundaryKmh:null,soundBoundaryKmh:null,flashActive:false,flashPhase:false,soundExceeded:false,displayBoundaryKmh:null,
-     effectiveLimitKmh:null,soundEligible:false};
+     effectiveLimitKmh:null,soundEligible:false,speedUsable:false};
  if(!alert){out.reason='NO_ALERT';return out;}
  if(alert.test||alert.calibration){out.reason='TEST';return out;}
  if(alert.filterMatched===false){out.reason='TYPE_DISABLED';return out;}
  var roadLimit=alert.roadConfirmed===true&&validLimit(alert.limitKmh)?alert.limitKmh:null;
  var reference=alert.limitReference&&alert.limitReference.state==='known'&&validLimit(alert.limitReference.valueKmh)?alert.limitReference.valueKmh:null;
  var effective=roadLimit!==null?roadLimit:reference;
+ out.speedUsable=validSpeedFix(fix,now);
  out.effectiveLimitKmh=effective;
  out.soundBoundaryKmh=effective!==null?effective+p.soundOffsetKmh:null;
  // The sound path works for any active camera with a known applicable limit,
@@ -43,7 +44,7 @@ function evaluate(alert,fix,now,raw){
      (!Number.isFinite(alert.distanceM)||(alert.distanceM>=0&&alert.distanceM<=p.soundDistanceM));
  if(alert.roadConfirmed!==true){
    out.reason=out.reason||'ROAD_UNCONFIRMED';
-   if(out.soundEligible&&soundFixOk(fix,now)&&out.soundBoundaryKmh!==null)out.soundExceeded=fix.speedKmh>out.soundBoundaryKmh;
+   if(out.soundEligible&&out.speedUsable&&out.soundBoundaryKmh!==null)out.soundExceeded=fix.speedKmh>out.soundBoundaryKmh;
    return out;
  }
  if(!validLimit(alert.limitKmh)){out.reason='LIMIT_UNKNOWN';return out;}
