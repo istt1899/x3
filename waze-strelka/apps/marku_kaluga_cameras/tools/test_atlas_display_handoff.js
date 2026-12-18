@@ -166,6 +166,39 @@ async function backgroundLaunch() {
     } finally { stage.close(); h.close(); }
 }
 
+async function smoothHome() {
+    const h=create({parked:false}), app=h.app, stage=app._atlasStage;
+    stage.driver=Display;
+    h.rhmi.openEntryState=()=>h.enter(HOME_STATE);
+    try {
+        stage.prepareHome();
+        const d=stage.gpu;
+        assert(d && d.ready && !d.commands.length,'handshake alone cannot show or claim a page');
+        await app._setupRhmi();
+        await app._onEntryPointExecute('mayak');
+        assert.strictEqual(d,stage.gpu);
+        assert.strictEqual(d.commands.filter(c=>c==='frame').length,1,'one frame on entry');
+        assert(!h.byName.atlasSection13.visible);
+        d.state(true);
+        assert(stage.isInteractive());
+        const opens=h.rhmi.opened.length;
+        app.emit('entryPointExecute','mayak');
+        assert.strictEqual(h.rhmi.opened.length,opens,'no duplicate tile reset');
+        const hides=d.commands.filter(c=>c==='hide').length;
+        for(let i=0;i<5;i++){
+            d.state(false,true);
+            assert(!d.grabbing && !d.rects.length && !stage.isInteractive());
+            h.setState({enabled:true,vehicleMotion:{code:'READY',speedKmh:96},
+                alert:{id:'camera',distanceM:545-i,limitKmh:90,roadConfirmed:true}});
+            assert(!d.rects.length && !stage.renderDeadline);
+            d.state(true,true);
+            assert(stage.isInteractive() && d.rects.length && !h.byName.atlasSection13.visible);
+        }
+        assert.strictEqual(d.commands.filter(c=>c==='hide').length,hides);
+        assert.strictEqual(stage.gpu,d);
+    } finally {stage.close();h.close();}
+}
+
 function stageHandoff() {
     const actions = [];
     const stages = [];
@@ -386,7 +419,7 @@ stageHandoff();
 reenterWithFrameWaiting();
 layerNegotiation();
 if (!process.env.MGU_RENDERD_SOCKET) preferStoreRenderer();
-foregroundFlapping().then(backgroundLaunch)
+smoothHome().then(foregroundFlapping).then(backgroundLaunch)
     .then(() => stayClosed(false)).then(() => stayClosed(true))
     .then(immediateHandoff).then(shortOverlay).then(() => staleNavigation(false)).then(() => staleNavigation(true)).then(() => {
     console.log('PASS Mayak display handoff, foreground recovery, background launch, exit and stale OPEN callbacks');

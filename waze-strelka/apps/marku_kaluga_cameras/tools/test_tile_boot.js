@@ -64,7 +64,9 @@ async function boot(mode) {
         assert(events.indexOf('mapped') >= 0 && events.indexOf('ENABLED') > events.indexOf('mapped'));
         if (mode === 'mapping-error') assert(!events.includes('open'));
         assert(!events.includes('text') && !events.includes('icon'), 'manager owns public tile resources');
-        assert(app._visible && app._shownPage === 'trip' && h.byName.atlasSection13.visible);
+        assert(app._visible && app._shownPage === 'trip' && h.byName.atlasStatus13.visible);
+        await new Promise(resolve=>setTimeout(resolve,480));
+        assert(h.byName.atlasSection13.visible,'fallback after a missing renderer');
         await app._atlasAction('tripCamera');
         assert.strictEqual(app._shownPage, 'cameraDetail');
         await h.back();

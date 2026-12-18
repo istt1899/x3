@@ -32,7 +32,9 @@ if(name==='late'){
  h.rhmi.getByName=key=>left-->0?null:get(key);
 }
 app._appInitialized().then(async()=>{
- assert(h.current() && h.byName.atlasSection13.visible);
+ assert(h.current() && h.byName.atlasStatus13.visible);
+ await new Promise(resolve=>setTimeout(resolve,480));
+ assert(h.byName.atlasSection13.visible);
  await app._atlasAction('tripCamera'); assert.equal(app._shownPage,'cameraDetail');
  await h.back();assert.equal(app._shownPage,'trip');
  console.log('PASS',name,'home, camera, back');
