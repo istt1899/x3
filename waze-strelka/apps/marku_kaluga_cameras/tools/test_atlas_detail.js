@@ -69,8 +69,19 @@ async function main() {
         const landing=stage(), hero=[];
         Object.assign(landing.cv,{arc(){},polyline(){},strokeRoundRect(){},hero(...bounds){hero.push(bounds);}});
         home.drawHome(landing.cv,home.entryModel(),exit.command);
-        assert.deepStrictEqual(hero,[[268,69,651,451]],'approved Mayak hero on the home screen');
-        assert(landing.words.includes('Настроить размер'));
+        assert.deepStrictEqual(hero,[],'the old splash must not cover the interactive menu');
+        const keys=home.menuTargets();
+        assert.deepStrictEqual(keys.slice(0,7).map(b=>b.command),
+            ['tripCamera','tripMaps','tripDatabase','atlasCameraOpen','tripSettings','tripDiagnostics','atlasExit']);
+        assert.deepStrictEqual(keys.slice(7).map(b=>b.command),home.railTargets('trip').map(b=>b.command));
+        assert.deepStrictEqual([keys[0].x,keys[0].y,keys[0].w,keys[0].h],[26, 302, 252, 131]);
+        for(const [i,b] of keys.entries()){
+            assert(b.w>0 && b.h>0 && b.x>=0 && b.y>=0 && b.x+b.w<=1600 && b.y+b.h<=520,b.command);
+            assert(!keys.slice(i+1).some(other=>overlaps(b,other)),b.command);
+            assert(landing.words.includes(b.label),b.label);
+        }
+        assert(landing.words.includes('Размер карточки'));
+        assert(landing.words.includes('Яндекс Стрелка'));
         for(const label of ['Тест на приборах','Тест на HUD'])assert(!landing.words.includes(label),label);
         assert(!home.menuTargets().some(target=>/^quick/.test(target.command)));
         assert.deepStrictEqual(home.nativeMenuTargets(home.entryModel()).slice(1,3).map(target=>target.command),

@@ -88,9 +88,16 @@ function checkNextCamera() {
         for (const lines of [homeLines,detailLines]) {
             assert.strictEqual(lines.length,1);
             assert.strictEqual(lines[0].text,label);
-            assert.strictEqual(lines[0].color,cameraScene.alertColors.dim);
-            assert(lines[0].left>=home.railWidth*width/1600 && lines[0].right<900*width/1600);
-            assert(lines[0].y>0 && lines[0].y<407*height/520);
+            if (lines===homeLines) {
+                // In the ID7 menu the entire next-camera label fits between the title and Exit.
+                assert.strictEqual(lines[0].color,'#d9bfb0');
+                assert(lines[0].left>=533*width/1600 && lines[0].right<1412*width/1600);
+                assert(lines[0].y>0 && lines[0].y<66*height/520);
+            } else {
+                assert.strictEqual(lines[0].color,cameraScene.alertColors.dim);
+                assert(lines[0].left>=home.railWidth*width/1600 && lines[0].right<900*width/1600);
+                assert(lines[0].y>0 && lines[0].y<407*height/520);
+            }
         }
     }
     assert.deepStrictEqual(render('trip',homeView,1600,240,false).map(line=>line.text),[label]);
