@@ -90,7 +90,7 @@ function checkNextCamera() {
             assert.strictEqual(lines[0].text,label);
             if (lines===homeLines) {
                 // In the ID7 menu the entire next-camera label fits between the title and Exit.
-                assert.strictEqual(lines[0].color,'#d9bfb0');
+                assert.strictEqual(lines[0].color,'#afc3d6');
                 assert(lines[0].left>=533*width/1600 && lines[0].right<1412*width/1600);
                 assert(lines[0].y>0 && lines[0].y<66*height/520);
             } else {

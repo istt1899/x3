@@ -74,7 +74,7 @@ async function main() {
         assert.deepStrictEqual(keys.slice(0,7).map(b=>b.command),
             ['tripCamera','tripMaps','tripDatabase','atlasCameraOpen','tripSettings','tripDiagnostics','atlasExit']);
         assert.deepStrictEqual(keys.slice(7).map(b=>b.command),home.railTargets('trip').map(b=>b.command));
-        assert.deepStrictEqual([keys[0].x,keys[0].y,keys[0].w,keys[0].h],[26, 302, 252, 131]);
+        assert.deepStrictEqual([keys[0].x,keys[0].y,keys[0].w,keys[0].h],[716, 82, 545, 420]);
         for(const [i,b] of keys.entries()){
             assert(b.w>0 && b.h>0 && b.x>=0 && b.y>=0 && b.x+b.w<=1600 && b.y+b.h<=520,b.command);
             assert(!keys.slice(i+1).some(other=>overlaps(b,other)),b.command);
