@@ -296,6 +296,12 @@ class WazeClusterApp extends OnlineApp {
         this.on('entryPointExecute', (uuid) => this._requestTile(uuid));
         this.on('changeVisibility', (data) => {
             if (!data) return;
+            // Page visibility, ROOT_APP and renderer events can arrive late.
+            // Only the manager or a fresh tile visit can end its explicit hide.
+            if (isTrue(data.visible)) {
+                this._atlasManagerHidden = false;
+                this._atlasInputBlocked = false;
+            }
             if (isTrue(data.visible) && data.reason === 'ENTRY_POINT') {
                 this._requestTile();
             } else if (isTrue(data.visible) && this._headless && this._pendingTile) {
@@ -303,8 +309,12 @@ class WazeClusterApp extends OnlineApp {
             } else if (isTrue(data.visible) && this._atlasResumeSurface) {
                 this._sawForeground = true;
                 this._setVisible(true);
-            } else if (data.visible === false) {
+            } else if (data.visible === false || data.visible === 0 ||
+                       data.visible === '0' || data.visible === 'false') {
                 this._atlasManagerHidden=true;
+                // Latch before release disconnects the renderer. Repeated hide
+                // notifications must not erase the previous input ownership.
+                this._atlasInputBlocked = this._atlasInputBlocked || !!this._atlasStage.gpu;
                 this._setVisible(false);
             }
         });
@@ -980,6 +990,8 @@ class WazeClusterApp extends OnlineApp {
         }
         this._atlasExit = null;
         this._atlasStackForeground = null;
+        this._atlasManagerHidden = false;
+        this._atlasInputBlocked = false;
         this._atlasGeneration++;
         const entry = { cancelled: false, nativeVisible: false, completed: false };
         this._atlasEntryOpen = entry;
@@ -1086,7 +1098,7 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _setVisible(visible, exited) {
-        if (visible && (this._atlasExit || this._atlasStackForeground === false)) return;
+        if (visible && (this._atlasManagerHidden || this._atlasExit || this._atlasStackForeground === false)) return;
         // The manager can announce both app-hidden and state-hidden for BMW Back.
         // Keep the root's settle timer until an actual page or foreground return.
         const settlingRoot = !visible && !exited && this._hideTimer &&
@@ -1117,7 +1129,6 @@ class WazeClusterApp extends OnlineApp {
             this._logs.close();
             this._cameras.close();
         }
-        if(visible)this._atlasManagerHidden=false;
         const changed = this._visible !== visible;
         // A BMW overlay can hide the RHMI state, then report only that
         // the app is back. Resume the same native page or editor.
@@ -1884,7 +1895,10 @@ class WazeClusterApp extends OnlineApp {
     }
 
     _atlasVisible(page,edit,visible,fromTile) {
-        if (visible && (this._atlasExit || this._atlasStackForeground === false)) return;
+        if (visible && (this._atlasInputBlocked || this._atlasExit || this._atlasStackForeground === false)) return;
+        // A unit using only native rows can reopen with just a state event.
+        // It has no graphics controller to release or reclaim.
+        if (visible) this._atlasManagerHidden = false;
         const stem=(edit?'Edit':'')+ATLAS_IDS[page];
         if (visible && page === 'trip') {
             const entry = this._atlasEntryOpen;
