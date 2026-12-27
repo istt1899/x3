@@ -314,7 +314,10 @@ class WazeClusterApp extends OnlineApp {
                 this._atlasManagerHidden=true;
                 // Latch before release disconnects the renderer. Repeated hide
                 // notifications must not erase the previous input ownership.
-                this._atlasInputBlocked = this._atlasInputBlocked || !!this._atlasStage.gpu;
+                // A pending frame can drop the renderer socket on stack
+                // loss before this event arrives. Remember the whole visit.
+                this._atlasInputBlocked = this._atlasInputBlocked || !!this._atlasStage.gpu ||
+                    !!this._atlasStage.usedController;
                 this._setVisible(false);
             }
         });
@@ -750,12 +753,10 @@ class WazeClusterApp extends OnlineApp {
         });
         this._setupAtlasControls();
         rhmi.on('applicationStackChanged', (stack) => {
-            // The app holds the foreground while the stack has a ROOT_APP slot;
-            // the empty stack seen during startup is ignored.
-            const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
-            if (!keys.length) {
-                return;
-            }
+            // An empty startup snapshot is inconclusive. Once ROOT_APP has
+            // been observed, removing its last slot also hands control back.
+            if (!stack || typeof stack !== 'object' || Array.isArray(stack)) return;
+            if (!Object.keys(stack).length && this._atlasStackForeground !== true) return;
             this._atlasStackForeground = Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP');
             if (this._atlasStackForeground) {
                 if (this._atlasExit) return;

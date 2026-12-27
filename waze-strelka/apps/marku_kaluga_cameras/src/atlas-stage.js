@@ -221,6 +221,7 @@ class Stage {
         try{this.release();}finally{this.disconnectRenderer();}
     }
     beginVisit() {
+        this.usedController=false;
         this.nativeEditing=false;
         this.retryOnReturn();
     }
@@ -336,6 +337,7 @@ class Stage {
                 this.finishNudge(false);this.cancelTouch(false);this.lastCcu=null;gpu.grab(false);
                 if(previous)this.onFocus(null);
             }else if(this.owns()){
+                this.usedController=true;
                 gpu.grab(true);
                 const selected=this.selected(targets(this.page,this.view));
                 this.onFocus(selected&&selected.command);
@@ -468,6 +470,7 @@ class Stage {
         gpu.show(true);
         this.watchRenderer(gpu);
         if(this.front){
+            this.usedController=true;
             gpu.grab(true);
             if(selected&&selected.kind!=='section')this.contentFocus[this.page]=selected.focusKey||selected.command;
             this.onFocus(selected&&selected.command);
