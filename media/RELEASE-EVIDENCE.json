@@ -47,7 +47,7 @@
   },
   "store_catalogs": {
     "istt1899/x3": {
-      "sha256": "33005289a8708d6bb6b18a92f1a8dad6efbf02095d8830553c6ba951a7168e7e"
+      "sha256": "c47a82e44d5f0d04ccb6e067a965f52eb042c1de0edfd10b03a12ce6ad2d323b"
     },
     "istt1899/ridetube": {
       "sha256": "0a398ba82736ac674782a2781e75c5fe59b7dc060ea010786e72e90f3b93deb4"
@@ -808,6 +808,16 @@
     "catalog_sha256": "33005289a8708d6bb6b18a92f1a8dad6efbf02095d8830553c6ba951a7168e7e",
     "updated_components": {
       "marku_kaluga_cameras": "0.13.32"
+    },
+    "mgu_runtime_tested": false
+  },
+  "strelka_menu_01333": {
+    "package_release": "waze-strelka-0.13.33",
+    "package_commit": "6e670062d5390d74576285f313c9111eb76c7f2b",
+    "previous_catalog_sha256": "33005289a8708d6bb6b18a92f1a8dad6efbf02095d8830553c6ba951a7168e7e",
+    "catalog_sha256": "c47a82e44d5f0d04ccb6e067a965f52eb042c1de0edfd10b03a12ce6ad2d323b",
+    "updated_components": {
+      "marku_kaluga_cameras": "0.13.33"
     },
     "mgu_runtime_tested": false
   }
